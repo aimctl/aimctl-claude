@@ -907,10 +907,10 @@ def claude_start(ctx: click.Context, instance: str, model_name: str | None, work
         run_cmd.append("-T")
     
     # Volume mounts: 
-    # 1. Instance state
+    # 1. Instance state (mounted to Claude's state directory)
     # 2. Instance config (mounted to where Claude Code expects it)
     run_cmd.extend([
-        "-v", f"{instance_claude_dir}:{instance_claude_dir}", 
+        "-v", f"{instance_claude_dir}:/root/.claude", 
         "-v", f"{instance_config_dir}:/root/.config/claude-code"
     ])
     
