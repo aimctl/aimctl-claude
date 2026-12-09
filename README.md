@@ -56,7 +56,7 @@ models:
   - name: local-llama
     endpoint: host-ollama
     model: llama3.2
-  - name: jetstream
+  - name: jetstream-gemma4
     endpoint: jetstream-api
     model: jetstream-gemma4
 ```
