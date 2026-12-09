@@ -733,9 +733,10 @@ def claude() -> None:
 @click.option("--workdir", default=".", type=click.Path(file_okay=False, path_type=Path), help="Host workspace directory")
 @click.pass_context
 def claude_start(ctx: click.Context, instance: str, model_name: str | None, workdir: Path) -> None:
+    settings, _ = ensure_config_files()
+    
     # Interactive Model Picker if model_name is omitted
     if not model_name:
-        settings, _ = ensure_config_files()
         aliases = [m.name for m in settings.models]
         if not aliases:
             raise click.ClickException("No models configured in settings.yaml. Run 'aim config init'.")
