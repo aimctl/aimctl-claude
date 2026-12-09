@@ -143,3 +143,49 @@ aim claude run "Explain this codebase" --model local-llama
 
 ## License
 MIT
+
+## Appendix: Quick Setup for Local & Jetstream
+
+If you want to quickly replicate the "Mixed Local and Remote" setup (Local Ollama + Jetstream API on port 4000), run these commands:
+
+```bash
+# 1. Create config directory
+mkdir -p ~/.config/aimctl
+
+# 2. Setup settings.yaml
+cat << 'EOF' > ~/.config/aimctl/settings.yaml
+models_path: ~/.cache/aimctl/ollama_models
+litellm_port: 4040
+
+endpoints:
+  host-ollama:
+    type: ollama
+    location: host
+    port: 11434
+  jetstream-api:
+    type: vllm
+    location: remote
+    api_base: http://localhost:4000/v1
+    key_ref: jetstream-key
+
+models:
+  - name: local-llama
+    endpoint: host-ollama
+    model: llama3.2
+  - name: jetstream-gemma4
+    endpoint: jetstream-api
+    model: jetstream-gemma4
+EOF
+
+# 3. Setup keys.yaml (Replace with your actual key)
+cat << 'EOF' > ~/.config/aimctl/keys.yaml
+jetstream-key: "your-api-key-here"
+EOF
+chmod 600 ~/.config/aimctl/keys.yaml
+
+# 4. Start the gateway
+aim litellm start
+
+# 5. Launch Claude
+aim claude start a --model jetstream-gemma4
+```
