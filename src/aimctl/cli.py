@@ -577,7 +577,10 @@ def litellm_check() -> None:
                     names = [m.get("name", "") for m in body.get("models", [])]
                 else:
                     names = [m.get("id", "") for m in body.get("data", [])]
-                log_info(f"[OK] {ep_name} ({ep_type}, {location}) -> {len(names)} model(s) visible")
+                
+                log_info(f"[OK] {ep_name} ({ep_type}, {location}) -> {len(names)} model(s) visible:")
+                for name in sorted(names):
+                    log_info(f"  - {name}")
         except Exception as exc:  # noqa: BLE001
             log_error(f"[FAIL] {ep_name} ({ep_type}, {location}) via {probe_url}: {exc}")
 
