@@ -1,0 +1,15 @@
+Host gpu-box
+    HostName 192.168.50.10
+    User gregor
+    IdentityFile ~/.ssh/id_ed25519
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 10m
+
+Host hpc-vllm
+    HostName login.hpc.example.org
+    User gregor
+    IdentityFile ~/.ssh/id_ed25519
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 10m
