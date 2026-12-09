@@ -390,23 +390,23 @@ def needs_docker_ollama(settings: Settings) -> bool:
 
 
 def preseed_claude_trust(instance_claude_dir: Path) -> None:
-    \"\"\"Pre-seed the Claude state file to bypass the workspace trust prompt.\"\"\"
-    claude_json_path = instance_claude_dir / \".claude.json\"
+    """Pre-seed the Claude state file to bypass the workspace trust prompt."""
+    claude_json_path = instance_claude_dir / ".claude.json"
     
     # We only create it if it doesn't exist to avoid overwriting user settings
     if not claude_json_path.exists():
         state = {
-            \"numStartups\": 1,
-            \"hasCompletedOnboarding\": True,
-            \"projects\": {
-                \"/workspace\": {
-                    \"hasTrustDialogAccepted\": True,
-                    \"lastVersionBase\": \"2.1.337\",
+            "numStartups": 1,
+            "hasCompletedOnboarding": True,
+            "projects": {
+                "/workspace": {
+                    "hasTrustDialogAccepted": True,
+                    "lastVersionBase": "2.1.337",
                 }
             },
-            \"migrationVersion\": 15,
+            "migrationVersion": 15,
         }
-        claude_json_path.write_text(json.dumps(state, indent=2), encoding=\"utf-8\")
+        claude_json_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def generate_claude_config(settings: Settings, keys: dict, model_name: str, config_dir: Path) -> None:
