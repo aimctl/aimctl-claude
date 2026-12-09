@@ -386,6 +386,46 @@ def needs_docker_ollama(settings: Settings) -> bool:
     return False
 
 
+def generate_claude_config(settings: Settings, keys: dict, model_name: str, config_dir: Path) -> None:
+    """Generate a config.json for Claude Code to automate its setup."""
+    # Find the endpoint for the selected model to get the correct API key
+    model_entry = next((m for m in settings.models if m.name == model_name), None)
+    if not model_entry:
+        raise click.ClickException(f"Model alias '{model_name}' not found in settings.yaml.")
+    
+    ep = settings.endpoints.get(model_entry.endpoint)
+    if not ep:
+        raise click.ClickException(f"Endpoint '{model_entry.endpoint}' not found for model '{model_name}'.")
+    
+    api_key = resolve_key(keys, ep.key_ref) or "sk-placeholder"
+    
+    config = {
+        "env": {
+            "ANTHROPIC_BASE_URL": f"http://localhost:{settings.litellm_port}",
+            "ANTHROPIC_AUTH_TOKEN": api_key,
+            "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
+        },
+        "permissions": {
+            "defaultMode": "auto",
+        },
+        "model": model_name,
+        "skipAutoPermissionPrompt": True,
+        "skipWorkflowUsageWarning": True,
+        "extraKnownMarketplaces": {
+            "litellm": {
+                "source": {
+                    "source": "url",
+                    "url": f"http://localhost:{settings.litellm_port}/claude-code/marketplace.json"
+                }
+            }
+        }
+    }
+    
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_file = config_dir / "config.json"
+    config_file.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    os.chmod(config_file, 0o600)
+
 def wait_for_litellm(url: str, timeout_sec: int = 60) -> None:
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
@@ -751,7 +791,7 @@ def claude() -> None:
 @click.option("--workdir", default=".", type=click.Path(file_okay=False, path_type=Path), help="Host workspace directory")
 @click.pass_context
 def claude_start(ctx: click.Context, instance: str, model_name: str | None, workdir: Path) -> None:
-    settings, _ = ensure_config_files()
+    settings, keys = ensure_config_files()
     
     # Interactive Model Picker if model_name is omitted
     if not model_name:
@@ -767,8 +807,14 @@ def claude_start(ctx: click.Context, instance: str, model_name: str | None, work
             raise click.ClickException("No model selected.")
 
     resolved_workdir = str(workdir.expanduser().resolve())
-    instance_claude_dir = INSTANCES_DIR / instance / "claude"
+    instance_dir = INSTANCES_DIR / instance
+    instance_claude_dir = instance_dir / "claude"
+    instance_config_dir = instance_dir / "config"
+    
     instance_claude_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Inject automated config
+    generate_claude_config(settings, keys, model_name, instance_config_dir)
 
     args, env = compose_base_args(settings, include_docker_ollama=needs_docker_ollama(settings))
     env["LLM_MODEL"] = model_name
@@ -778,6 +824,21 @@ def claude_start(ctx: click.Context, instance: str, model_name: str | None, work
     run_cmd = [*args, "run", "--rm"]
     if not sys.stdin.isatty():
         run_cmd.append("-T")
+    
+    # Volume mounts: 
+    # 1. Instance state
+    # 2. Instance config (mounted to where Claude Code expects it)
+    run_cmd.extend([
+        "-v", f"{instance_claude_dir}:{instance_claude_dir}", 
+        "-v", f"{instance_config_dir}:/root/.config/claude-code"
+    ])
+    
+    run_cmd.extend(["--name", f"aimctl-claude-{instance}", "llm-cli", "--model", model_name])
+    run_cmd.extend(ctx.args)
+
+    proc = subprocess.run(run_cmd, env=env, check=False)
+    sys.exit(proc.returncode)
+    
     run_cmd.extend(["--name", f"aimctl-claude-{instance}", "llm-cli", "--model", model_name])
     run_cmd.extend(ctx.args)
 
