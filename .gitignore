@@ -81,5 +81,7 @@ target/
 # macOS
 .DS_Store
 
+# Model storage directory (mounted into the Ollama container)
+ollama_models/
 # Environment files
 .env

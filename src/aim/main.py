@@ -23,6 +23,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Optional import of PyYAML. If the library is not installed we provide a clear
+# error message when configuration commands are used.
+try:
+    import yaml
+except Exception:  # pragma: no cover – import failure is handled at runtime
+    yaml = None
+
 
 def _repo_root() -> Path:
     """Return the absolute path to the repository root.
@@ -33,15 +40,68 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _write_env(model: str) -> None:
-    """Write ``OLLAMA_MODEL`` to a ``.env`` file at the repository root.
+def _load_settings() -> dict:
+    """Load ``settings.yaml`` from the repository root.
 
-    ``docker-compose`` automatically loads variables defined in a ``.env`` file
-    located next to the ``docker-compose.yml`` file.
+    Returns a dictionary with at least the ``models_path`` key. If the file does
+    not exist, a default configuration is returned and the file is created on
+    disk so that users can edit it.
+    """
+    settings_path = _repo_root() / "settings.yaml"
+    default = {"models_path": "./ollama_models"}
+    if not settings_path.is_file():
+        # Create a default settings file for first‑time users.
+        settings_path.write_text(yaml.safe_dump(default) if yaml else "models_path: ./ollama_models\n")
+        return default
+    if yaml is None:
+        raise RuntimeError(
+            "PyYAML is required to read settings.yaml. Install it via 'pip install PyYAML'"
+        )
+    with settings_path.open() as f:
+        data = yaml.safe_load(f) or {}
+    # Ensure the key exists even if the file is malformed.
+    if "models_path" not in data:
+        data["models_path"] = default["models_path"]
+    return data
+
+
+def _save_settings(settings: dict) -> None:
+    """Write the provided ``settings`` dictionary back to ``settings.yaml``.
+
+    ``settings`` should be serializable by PyYAML.
+    """
+    if yaml is None:
+        raise RuntimeError(
+            "PyYAML is required to write settings.yaml. Install it via 'pip install PyYAML'"
+        )
+    settings_path = _repo_root() / "settings.yaml"
+    with settings_path.open("w") as f:
+        yaml.safe_dump(settings, f)
+    print(f"Updated {settings_path}")
+
+
+def _write_env(model: str | None = None) -> None:
+    """Write environment variables to ``.env`` for ``docker‑compose``.
+
+    The file always includes ``OLLAMA_MODELS_PATH`` derived from ``settings.yaml``.
+    If ``model`` is provided the ``OLLAMA_MODEL`` variable is also written; if the
+    function is called without a model it preserves any existing ``OLLAMA_MODEL``
+    line in the file (useful for the ``aim run`` command).
     """
     env_path = _repo_root() / ".env"
-    env_path.write_text(f"OLLAMA_MODEL={model}\n")
-    print(f"Wrote OLLAMA_MODEL='{model}' to {env_path}")
+    settings = _load_settings()
+    lines = [f"OLLAMA_MODELS_PATH={settings.get('models_path', './ollama_models')}" ]
+    if model:
+        lines.append(f"OLLAMA_MODEL={model}")
+    else:
+        # Preserve existing model line if present.
+        if env_path.is_file():
+            for line in env_path.read_text().splitlines():
+                # Preserve only the explicit model variable (not the models path).
+                if line.startswith("OLLAMA_MODEL="):
+                    lines.append(line)
+    env_path.write_text("\n".join(lines) + "\n")
+    print(f"Wrote .env file with variables: {', '.join(lines)}")
 
 
 def _run_compose() -> None:
@@ -50,6 +110,8 @@ def _run_compose() -> None:
     The function streams the output of the subprocess directly to the console.
     If the command fails, the exit code is propagated.
     """
+    # Ensure the .env file contains the latest configuration before starting.
+    _write_env()
     cwd = str(_repo_root())
     try:
         # ``docker-compose`` is the legacy command; newer Docker installations
@@ -76,12 +138,37 @@ def main() -> None:
     # ``aim run`` – start the Docker Compose environment.
     subparsers.add_parser("run", help="Run the Docker‑Compose stack (Ollama + aim)")
 
+    # ``aim config`` – configuration sub‑commands (e.g., setting the models path).
+    parser_config = subparsers.add_parser("config", help="Configuration commands")
+    config_subparsers = parser_config.add_subparsers(dest="config_cmd")
+    parser_set_path = config_subparsers.add_parser(
+        "set-models-path", help="Set the host directory used to store Ollama models"
+    )
+    parser_set_path.add_argument("path", help="Path to the models directory on the host")
+
     args = parser.parse_args()
 
     if args.command == "ollama":
+        # Store the selected model and ensure the .env reflects the current
+        # models_path configuration.
         _write_env(args.model)
     elif args.command == "run":
         _run_compose()
+    elif args.command == "config":
+        # ``config`` has its own sub‑command handling.
+        if getattr(args, "config_cmd", None) == "set-models-path":
+            # Update the settings file.
+            if yaml is None:
+                raise RuntimeError(
+                    "PyYAML is required to modify settings.yaml. Install it via 'pip install PyYAML'"
+                )
+            settings = _load_settings()
+            settings["models_path"] = args.path
+            _save_settings(settings)
+            # Refresh .env so the new path is used on the next ``aim run``.
+            _write_env()
+        else:
+            parser.error("config command requires a sub‑command (e.g., set-models-path)")
     else:
         # Default placeholder behaviour.
         print("Hello world")

@@ -133,6 +133,22 @@ When you are finished, stop and remove the containers with:
 docker-compose down
 ```
 
+### Configuring the models storage location
+
+The directory where Ollama stores downloaded models can be customized. By default
+it uses `./ollama_models` relative to the repository root, but you can point it to
+any location on your host filesystem. Set the desired path in `settings.yaml`
+or use the CLI helper:
+
+```bash
+aim config set-models-path /absolute/or/relative/path/to/models
+```
+
+The command updates `settings.yaml` and writes the `OLLAMA_MODELS_PATH` variable
+to the generated `.env` file. Docker‑Compose then mounts that host directory into
+the Ollama container, allowing multiple `aimctl-claude` containers to share the
+same model cache without re‑downloading models.
+
 ### Customising the behaviour
 
 The `docker-compose.yml` file defines the services but does not automatically

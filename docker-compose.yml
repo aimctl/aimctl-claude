@@ -13,6 +13,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    # The directory where Ollama stores downloaded model files. By default it
+    # points to the relative path ``./ollama_models`` (or whatever you set in
+    # ``settings.yaml``). The variable is injected via the ``.env`` file.
+    environment:
+      - OLLAMA_MODELS_PATH=${OLLAMA_MODELS_PATH}
+    # Mount the host directory into the container so that multiple containers can
+    # share the same model cache.
+    volumes:
+      - ${OLLAMA_MODELS_PATH:-./ollama_models}:/root/.ollama
 
   # aimctl‑claude service – builds from the local Dockerfile.
   aim:
