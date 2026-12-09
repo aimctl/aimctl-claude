@@ -401,7 +401,7 @@ def generate_claude_config(settings: Settings, keys: dict, model_name: str, conf
     
     config = {
         "env": {
-            "ANTHROPIC_BASE_URL": f"http://localhost:{settings.litellm_port}",
+            "ANTHROPIC_BASE_URL": "http://litellm:4000",
             "ANTHROPIC_AUTH_TOKEN": api_key,
             "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
         },
@@ -415,7 +415,7 @@ def generate_claude_config(settings: Settings, keys: dict, model_name: str, conf
             "litellm": {
                 "source": {
                     "source": "url",
-                    "url": f"http://localhost:{settings.litellm_port}/claude-code/marketplace.json"
+                    "url": "http://litellm:4000/claude-code/marketplace.json"
                 }
             }
         }
