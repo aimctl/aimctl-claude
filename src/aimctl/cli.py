@@ -27,7 +27,6 @@ CONFIG_DIR = Path.home() / ".config" / "aimctl"
 SETTINGS_PATH = CONFIG_DIR / "settings.yaml"
 KEYS_PATH = CONFIG_DIR / "keys.yaml"
 GENERATED_LITELLM_PATH = CONFIG_DIR / "litellm.generated.yaml"
-INSTANCES_DIR = CONFIG_DIR / "instances"
 TUNNELS_STATE_PATH = CONFIG_DIR / "tunnels.json"
 LOG_FILE = CONFIG_DIR / "logs" / "aimctl.log"
 
@@ -114,15 +113,60 @@ def ensure_config_files() -> tuple[Settings, dict[str, Any]]:
         os.chmod(KEYS_PATH, 0o600)
 
     try:
+        # Load base settings
         settings_data = yaml.safe_load(SETTINGS_PATH.read_text(encoding="utf-8")) or {}
+
+        # Merge in any additional settings files from CONFIG_DIR/settings/**/*.yaml
+        extra_settings_dir = CONFIG_DIR / "settings"
+        if extra_settings_dir.exists():
+            for path in extra_settings_dir.rglob("*.yaml"):
+                try:
+                    extra_data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                    if "endpoints" in extra_data:
+                        settings_data.setdefault("endpoints", {}).update(extra_data["endpoints"])
+                    if "models" in extra_data:
+                        settings_data.setdefault("models", []).extend(extra_data["models"])
+                except Exception as e:
+                    log_warn(f"Could not load extra settings from {path}: {e}")
+
         settings = Settings.model_validate(settings_data)
     except ValidationError as exc:
-        raise click.ClickException(f"Invalid settings.yaml:\n{exc}")
+        raise click.ClickException(f"Invalid settings configuration:\\n{exc}")
     except Exception as exc:
-        raise click.ClickException(f"Error reading settings.yaml: {exc}")
+        raise click.ClickException(f"Error reading settings: {exc}")
 
-    keys = yaml.safe_load(KEYS_PATH.read_text(encoding="utf-8")) or {}
-    return settings, keys
+    # Robust loading for keys.yaml: try YAML first, then fallback to ENV format
+    keys = {}
+    if KEYS_PATH.exists():
+        content = KEYS_PATH.read_text(encoding="utf-8")
+        try:
+            parsed = yaml.safe_load(content)
+            if isinstance(parsed, dict):
+                keys = parsed
+            else:
+                # Fallback to ENV loading if YAML didn't return a dict
+                keys = load_env_file(KEYS_PATH)
+        except Exception:
+            keys = load_env_file(KEYS_PATH)
+
+    # Merge in keys from ~/.config/aimctl/env
+    env_keys = load_env_file(CONFIG_DIR / "env")
+    for k, v in env_keys.items():
+        # Normalize: JETSTREAM_KEY -> jetstream-key
+        normalized = k.lower().replace("_", "-")
+        keys[normalized] = v
+        keys[k] = v
+
+    # Also normalize all keys already in the dictionary to support key_ref mapping
+    final_keys = {}
+    for k, v in keys.items():
+        normalized = k.lower().replace("_", "-")
+        final_keys[normalized] = v
+        final_keys[k] = v
+
+    return settings, final_keys
+
+
 
 
 def _repo_root() -> Path:
@@ -364,10 +408,11 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
             if api_key:
                 params["api_key"] = api_key
         elif ep_type == "vllm":
+            # Use 'openai/' prefix for OpenAI-compatible APIs (like Jetstream)
             prefixed_model = (
                 upstream_model
-                if upstream_model.startswith("hosted_vllm/")
-                else f"hosted_vllm/{upstream_model}"
+                if upstream_model.startswith("openai/")
+                else f"openai/{upstream_model}"
             )
             api_key = resolve_key(keys, ep.key_ref) or "none"
             params = {
@@ -382,14 +427,30 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
             )
 
         model_list.append({"model_name": alias, "litellm_params": params})
+        model_list.append({"model_name": f"openai/{alias}", "litellm_params": params})
 
-    generated = {"model_list": model_list}
+    # Get the master key for the general settings
+    master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
+
+    generated = {
+        "model_list": model_list,
+        "general_settings": {
+            "master_key": master_key,
+            "disable_env_credential_login": False,
+        },
+        "litellm_settings": {
+            "drop_params": True,
+            "cache": False,
+        },
+    }
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     GENERATED_LITELLM_PATH.write_text(
         yaml.safe_dump(generated, sort_keys=False), encoding="utf-8"
     )
     os.chmod(GENERATED_LITELLM_PATH, 0o600)
     return GENERATED_LITELLM_PATH
+
+
 
 
 def compose_base_args(
@@ -498,7 +559,7 @@ def wait_for_litellm(url: str, timeout_sec: int = 60) -> None:
             with urllib.request.urlopen(url, timeout=3) as resp:
                 if resp.status == 200:
                     return
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, OSError):
             time.sleep(1.0)
     raise click.ClickException(
         f"LiteLLM did not become healthy at {url} within {timeout_sec}s."
@@ -545,18 +606,54 @@ def verify_upstream_models(settings: Settings, keys: dict) -> None:
                     log_info(
                         "Try updating your settings.yaml to use one of the names above."
                     )
-        except Exception as e:
-            log_error(f"Could not reach endpoint '{ep_name}' at {base_url}: {e}")
+        except Exception:
+            log_error(f"Could not reach endpoint '{ep_name}' at {base_url}: Unauthorized or Connection Error")
+
+
+def load_env_file(path: Path) -> dict[str, str]:
+    """Load KEY=VALUE pairs from a file, ignoring comments and empty lines."""
+    env_vars: dict[str, str] = {}
+    if not path.exists():
+        return env_vars
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:]
+        if "=" in line:
+            k, v = line.split("=", 1)
+            v = v.strip().strip("'\"")
+            env_vars[k.strip()] = v
+    return env_vars
+
+def save_env_var(path: Path, key: str, value: str) -> None:
+    """Save or update a KEY=VALUE pair in an env file."""
+    env_vars = load_env_file(path)
+    env_vars[key] = value
+
+    lines = [f"{k}={v}" for k, v in env_vars.items()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
 
 
 def _write_env(model: str | None = None) -> None:
     """Write environment variables to `.env` for `docker-compose`."""
     env_path = _repo_root() / ".env"
     settings, _ = ensure_config_files()
+
+    # Load external env from ~/.config/aimctl/env
+    external_env = load_env_file(CONFIG_DIR / "env")
+    master_key = external_env.get("AIMCTL_LITELLM_KEY")
+
     lines = [
         f"OLLAMA_MODELS_PATH={settings.models_path}",
         f"LITELLM_HOST_PORT={settings.litellm_port}",
     ]
+
+    if master_key:
+        lines.append(f"LITELLM_MASTER_KEY={master_key}")
+
     if model:
         lines.append(f"OLLAMA_MODEL={model}")
     else:
@@ -565,13 +662,14 @@ def _write_env(model: str | None = None) -> None:
                 if line.startswith("OLLAMA_MODEL="):
                     lines.append(line)
     env_path.write_text("\n".join(lines) + "\n")
-    log_info(f"Wrote .env file with variables: {', '.join(lines)}")
+    log_info(f"Wrote .env file to {env_path}")
 
 
 def pull_docker_models(settings: Settings) -> None:
     """Pull all models targeting 'docker' location into the Ollama container."""
     endpoints = settings.endpoints
     models_to_pull: set[str] = set()
+
     for entry in settings.models:
         ep_name = entry.endpoint
         ep = endpoints.get(ep_name)
@@ -619,6 +717,44 @@ def litellm() -> None:
     """Manage the shared LiteLLM gateway and SSH tunnels."""
 
 
+@litellm.command("models")
+def litellm_models() -> None:
+    """List all configured models and their endpoints."""
+    settings, _ = ensure_config_files()
+    endpoints = settings.endpoints
+
+    if not settings.models:
+        click.echo("No models configured.")
+        return
+
+    click.echo(f"\n{'Alias':<25} {'Model ID':<30} {'Endpoint':<20} {'Type':<10} {'Location':<10}")
+    click.echo("-" * 95)
+
+    for m in settings.models:
+        ep = endpoints.get(m.endpoint)
+        if ep:
+            click.echo(
+                f"{m.name:<25} {m.model:<30} {m.endpoint:<20} {ep.type:<10} {ep.location:<10}"
+            )
+        else:
+            click.echo(f"{m.name:<25} {m.model:<30} {'Unknown':<20} {'-':<10} {'-':<10}")
+    click.echo("\n")
+
+
+@litellm.command("init")
+def litellm_init() -> None:
+    """Generate and save a random master key for LiteLLM."""
+    import secrets
+    import string
+
+    alphabet = string.ascii_letters + string.digits
+    key = "sk-" + "".join(secrets.choice(alphabet) for _ in range(32))
+
+    save_env_var(CONFIG_DIR / "env", "AIMCTL_LITELLM_KEY", key)
+    log_info(f"Initialized LiteLLM master key in {CONFIG_DIR / 'env'}")
+    click.echo(f"LiteLLM master key has been generated and saved to {CONFIG_DIR / 'env'}")
+
+
 @litellm.command("start")
 def litellm_start() -> None:
     """Open SSH tunnels, render ``litellm.generated.yaml``, and start the LiteLLM service."""
@@ -645,6 +781,47 @@ def litellm_start() -> None:
         pull_docker_models(settings)
 
     verify_upstream_models(settings, keys)
+@litellm.command("query")
+@click.option("--model", "-m", required=True, help="Model alias or ID to query.")
+@click.option("--endpoint", "-e", help="Optional endpoint to override (not used if using local gateway).")
+@click.argument("query")
+def litellm_query(model: str, endpoint: str | None, query: str) -> None:
+    """Send a quick query to the LiteLLM gateway to test a model."""
+    settings, keys = ensure_config_files()
+    host_port = settings.litellm_port
+    url = f"http://127.0.0.1:{host_port}/chat/completions"
+
+    # Get the master key to authenticate with our own gateway
+    master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY")
+
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": query}],
+        "max_tokens": 100,
+    }
+
+    headers = {"Content-Type": "application/json"}
+    if master_key:
+        headers["Authorization"] = f"Bearer {master_key}"
+
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+            content = result["choices"][0]["message"]["content"]
+            click.echo(f"\n\033[1;32mModel ({model}) response:\033[0m\n{content}")
+    except Exception as e:
+        log_error(f"Query failed: {e}")
+        click.echo("Make sure the LiteLLM gateway is running (aim litellm start).")
+
+
+
+
 
 
 @litellm.command("stop")
@@ -671,200 +848,50 @@ def litellm_check(
     settings, keys = ensure_config_files()
     endpoints = settings.endpoints
 
-    # Case 1: Specific model verification
     if model:
-        # Resolve alias to actual model and endpoint
         model_entry = next((m for m in settings.models if m.name == model), None)
         if model_entry:
-            target_model = model_entry.model
-            target_ep_name = model_entry.endpoint
+            model_id = model_entry.model
+            ep_name = model_entry.endpoint
         else:
-            target_model = model  # Assume it's a raw ID
-            # Find any endpoint that might have this model or use the provided one
-            if endpoint and endpoint in endpoints:
-                target_ep_name = endpoint
-            else:
-                # Search all endpoints for this model
-                target_ep_name = None
-                for ep_name, ep in endpoints.items():
-                    try:
-                        api_key = resolve_key(keys, ep.key_ref)
-                        headers = (
-                            {"Authorization": f"Bearer {api_key}"} if api_key else {}
-                        )
-                        base_url = resolve_endpoint_base_url(ep)
-                        probe_url = (
-                            f"{base_url}/api/tags"
-                            if ep.type == "ollama"
-                            else f"{base_url}/models"
-                        )
-                        with urllib.request.urlopen(
-                            urllib.request.Request(probe_url, headers=headers),
-                            timeout=5,
-                        ) as resp:
-                            body = json.loads(resp.read().decode("utf-8"))
-                            models = (
-                                [m.get("name", "") for m in body.get("models", [])]
-                                if ep.type == "ollama"
-                                else [m.get("id", "") for m in body.get("data", [])]
-                            )
-                            if any(target_model in m for m in models):
-                                target_ep_name = ep_name
-                                break
-                        except Exception:
-                            continue
+            model_id = model
+            ep_name = None
+    else:
+        model_id = None
+        ep_name = None
 
-        if not target_ep_name:
-            raise click.ClickException(
-                f"Could not find model '{model}' on any configured endpoint."
-            )
+    if endpoint:
+        ep_name = endpoint
 
-        ep = endpoints[target_ep_name]
-        base_url = resolve_endpoint_base_url(ep)
-        # Send a tiny "ping" request
-        payload_dict = {
-            "model": target_model,
-            "messages": [{"role": "user", "content": "hi"}],
-            "max_tokens": 1,
-        }
-        payload = json.dumps(payload_dict)
-
-        if verbose:
-            click.echo(f"\n--- Request to {target_ep_name} ---")
-            click.echo(json.dumps(payload_dict, indent=2))
-
-        try:
-            api_key = resolve_key(keys, ep.key_ref)
-            headers = (
-                {
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                }
-                if api_key
-                else {"Content-Type": "application/json"}
-            )
-
-            req = urllib.request.Request(
-                base_url if ep.type == "ollama" else f"{base_url}/chat/completions",
-                data=payload.encode("utf-8"),
-                headers=headers,
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                if verbose:
-                    response_body = resp.read().decode("utf-8")
-                    click.echo(f"\n--- Response from {target_ep_name} ---")
-                    try:
-                        click.echo(json.dumps(json.loads(response_body), indent=2))
-                    except Exception:
-                        click.echo(response_body)
-                else:
-                    resp.read()
-
-                click.echo(
-                    f"✅ Model '{model}' is WORKING on endpoint '{target_ep_name}'"
-                )
-        except Exception as e:
-            raise click.ClickException(
-                f"Model '{model}' is NOT working on endpoint '{target_ep_name}': {e}"
-            )
+    if not model_id and not ep_name:
+        click.echo("Please provide a --model or --endpoint to check.")
         return
 
-    # Case 2: Full health check (original behavior)
-    # Filter endpoints if --endpoint is provided
-    target_endpoints = (
-        endpoints
-        if not endpoint
-        else {k: v for k, v in endpoints.items() if k == endpoint}
-    )
-    if not target_endpoints and endpoint:
-        raise click.ClickException(f"Endpoint '{endpoint}' not found in settings.yaml.")
+    log_info(f"Checking model {model_id} on endpoint {ep_name}...")
 
-    click.echo(f"\n{'ENDPOINT':<20} {'STATUS':<10} {'MODEL'}")
-    click.echo("-" * 60)
-
-    for ep_name, ep in target_endpoints.items():
-        ep_type = ep.type
-        location = ep.location
-
-        if location == "host":
-            host = "127.0.0.1"
-            port = ep.port or (11434 if ep_type == "ollama" else 8000)
+    try:
+        if ep_name and ep_name in endpoints:
+            ep = endpoints[ep_name]
+            base_url = resolve_endpoint_base_url(ep)
             probe_url = (
-                f"http://{host}:{port}/api/tags"
-                if ep_type == "ollama"
-                else f"http://{host}:{port}/v1/models"
+                f"{base_url}/api/tags" if ep.type == "ollama" else f"{base_url}/models"
             )
-        elif location == "remote" and ep.ssh_host:
-            host = "127.0.0.1"
-            port = ep.local_port
-            if port is None:
-                click.echo(f"{ep_name:<20} [FAIL]     (missing local_port)")
-                continue
-            probe_url = (
-                f"http://{host}:{port}/api/tags"
-                if ep_type == "ollama"
-                else f"http://{host}:{port}/v1/models"
-            )
-        elif location == "remote":
-            if not ep.api_base:
-                click.echo(f"{ep_name:<20} [FAIL]     (missing api_base)")
-                continue
-            raw = ep.api_base.rstrip("/")
-            if ep_type == "ollama" and raw.endswith("/v1"):
-                raw = raw[:-3]
-            probe_url = f"{raw}/api/tags" if ep_type == "ollama" else f"{raw}/models"
-        else:
-            # Docker internal endpoints can't be probed from host
-            click.echo(f"{ep_name:<20} [DOCKER]   (Internal network)")
-            continue
-
-        try:
             api_key = resolve_key(keys, ep.key_ref)
             headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-            req = urllib.request.Request(probe_url, headers=headers)
 
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(urllib.request.Request(probe_url, headers=headers), timeout=5) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-                if ep_type == "ollama":
-                    names = [m.get("name", "") for m in body.get("models", [])]
+                models = [m.get("name", "") for m in body.get("models", [])] if ep.type == "ollama" else [m.get("id", "") for m in body.get("data", [])]
+
+                if model_id and not any(model_id in m for m in models):
+                    log_warn(f"Model {model_id} not found on {ep_name}. Available: {models}")
                 else:
-                    names = [m.get("id", "") for m in body.get("data", [])]
+                    click.echo(f"Successfully verified {model_id or 'endpoint'} on {ep_name}")
+        else:
+            click.echo(f"Endpoint {ep_name} not found in configuration.")
+    except Exception as e:
+        log_error(f"Verification failed: {e}")
 
-                for name in sorted(names):
-                    click.echo(f"{ep_name:<20} [OK]       {name}")
-        except Exception as exc:
-            click.echo(f"{ep_name:<20} [FAIL]     {exc}")
-    click.echo("")
-
-
-@litellm.command("list")
-def litellm_list() -> None:
-    """List model aliases from the running LiteLLM gateway."""
-    settings, _ = ensure_config_files()
-    host_port = int(os.getenv("LITELLM_HOST_PORT", str(settings.litellm_port)))
-    url = f"http://127.0.0.1:{host_port}/v1/models"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Unable to query {url}: {exc}") from exc
-
-    models = payload.get("data", [])
-    if not models:
-        log_info("No models registered in LiteLLM.")
-        return
-
-    click.echo(f"{'MODEL ALIAS':<24} {'OWNED BY':<18}")
-    click.echo("-" * 44)
-    for m in models:
-        click.echo(f"{m.get('id', ''):<24} {m.get('owned_by', ''):<18}")
-
-
-@main.command("ollama")
-@click.argument("model")
-def ollama_set(model: str) -> None:
-    """Select an Ollama model to use (writes to .env)."""
     _write_env(model)
 
 
@@ -1035,11 +1062,11 @@ def claude_start(
             raise click.ClickException("No model selected.")
 
     resolved_workdir = str(workdir.expanduser().resolve())
-    instance_dir = INSTANCES_DIR / instance
-    instance_claude_dir = instance_dir / "claude"
-    instance_config_dir = instance_dir / "config"
+    instance_claude_dir = CONFIG_DIR / "claude" / instance
+    instance_config_dir = CONFIG_DIR / "config" / instance
 
     instance_claude_dir.mkdir(parents=True, exist_ok=True)
+    instance_config_dir.mkdir(parents=True, exist_ok=True)
 
     # Pre-seed trust state to bypass the folder trust prompt
     preseed_claude_trust(instance_claude_dir)
@@ -1050,11 +1077,18 @@ def claude_start(
     args, env = compose_base_args(
         settings, include_docker_ollama=needs_docker_ollama(settings)
     )
-    env["LLM_MODEL"] = model_name
-    env["INSTANCE_WORKDIR"] = resolved_workdir
-    env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
+    # Pass environment variables to the container
+    env_vars = [
+        "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1",
+        "CLAUDE_CODE_TRUSTED_WORKSPACE=1",
+        f"LLM_MODEL={model_name}",
+        f"INSTANCE_WORKDIR={resolved_workdir}",
+        f"INSTANCE_CLAUDE_DIR={instance_claude_dir}",
+    ]
 
     run_cmd = [*args, "run", "--rm"]
+    for var in env_vars:
+        run_cmd.extend(["-e", var])
     if not sys.stdin.isatty():
         run_cmd.append("-T")
 
@@ -1116,21 +1150,30 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
 
     resolved_workdir = str(workdir.expanduser().resolve())
     instance_name = "oneshot"
-    instance_claude_dir = INSTANCES_DIR / instance_name / "claude"
+    instance_claude_dir = CONFIG_DIR / "claude" / instance_name
     instance_claude_dir.mkdir(parents=True, exist_ok=True)
 
     args, env = compose_base_args(
         settings, include_docker_ollama=needs_docker_ollama(settings)
     )
-    env["LLM_MODEL"] = model_name
-    env["INSTANCE_WORKDIR"] = resolved_workdir
-    env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
+    # Pass environment variables to the container
+    env_vars = [
+        "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1",
+        "CLAUDE_CODE_TRUSTED_WORKSPACE=1",
+        f"LLM_MODEL={model_name}",
+        f"INSTANCE_WORKDIR={resolved_workdir}",
+        f"INSTANCE_CLAUDE_DIR={instance_claude_dir}",
+    ]
 
-    # Non-interactive run
     run_cmd = [
         *args,
         "run",
         "--rm",
+    ]
+    for var in env_vars:
+        run_cmd.extend(["-e", var])
+
+    run_cmd.extend([
         "-T",
         "--name",
         f"aimctl-claude-{instance_name}",
@@ -1138,7 +1181,7 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
         "--model",
         model_name,
         prompt,
-    ]
+    ])
 
     proc = subprocess.run(run_cmd, env=env, check=False)
     sys.exit(proc.returncode)
@@ -1162,14 +1205,142 @@ def claude_stop(instance: str) -> None:
 @click.argument("instance")
 def claude_delete(instance: str) -> None:
     """Delete the state directory for a specific Claude instance."""
-    instance_dir = INSTANCES_DIR / instance
-    if not instance_dir.exists():
-        raise click.ClickException(f"Instance '{instance}' not found at {instance_dir}")
+    # We delete both the state and config directories
+    claude_dir = CONFIG_DIR / "claude" / instance
+    config_dir = CONFIG_DIR / "config" / instance
 
-    import shutil
+    found = False
+    for d in [claude_dir, config_dir]:
+        if d.exists():
+            import shutil
+            shutil.rmtree(d)
+            found = True
 
-    shutil.rmtree(instance_dir)
-    log_info(f"Deleted state directory for instance '{instance}'.")
+    if not found:
+        raise click.ClickException(f"Instance '{instance}' not found in {CONFIG_DIR}")
+
+    log_info(f"Deleted state and config directories for instance '{instance}'.")
+
+
+
+@main.group()
+def opencode() -> None:
+    """Launch isolated OpenCode CLI instances against the shared LiteLLM gateway."""
+
+
+@opencode.command(
+    "start",
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
+)
+@click.argument("instance")
+@click.option(
+    "--model",
+    "-m",
+    "model_name",
+    required=False,
+    help="Model alias from settings.yaml",
+)
+@click.option(
+    "--workdir",
+    default=".",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Host workspace directory",
+)
+@click.pass_context
+def opencode_start(
+    ctx: click.Context, instance: str, model_name: str | None, workdir: Path
+) -> None:
+    settings, keys = ensure_config_files()
+
+    # Interactive Model Picker if model_name is omitted
+    if not model_name:
+        aliases = [m.name for m in settings.models]
+        if not aliases:
+            raise click.ClickException(
+                "No models configured in settings.yaml. Run 'aim config init'."
+            )
+
+        model_name = questionary.select(
+            "Select a model for this instance:", choices=aliases
+        ).ask()
+        if not model_name:
+            raise click.ClickException("No model selected.")
+
+    resolved_workdir = str(workdir.expanduser().resolve())
+    instance_opencode_dir = CONFIG_DIR / "opencode" / instance
+
+    instance_opencode_dir.mkdir(parents=True, exist_ok=True)
+
+    args, env = compose_base_args(
+        settings, include_docker_ollama=needs_docker_ollama(settings)
+    )
+
+    # Run opencode mini for interactive session
+    # Use --standalone to start a private server inside the container
+    session_id = instance if instance.startswith("ses") else f"ses-{instance}"
+
+    # Resolve the actual API key for the chosen model's endpoint
+    settings, keys = ensure_config_files()
+    model_entry = next((m for m in settings.models if m.name == model_name), None)
+    api_key = "sk-placeholder" # pragma: allowlist secret
+    if model_entry:
+        ep = settings.endpoints.get(model_entry.endpoint)
+        if ep:
+            api_key = resolve_key(keys, ep.key_ref) or "sk-placeholder"
+
+    # We will write these to a .env file in the workspace to ensure the internal server sees them
+    env_file_content = (
+        f"OPENAI_API_KEY={api_key}\n"
+        f"OPENAI_BASE_URL=http://litellm:4000/v1\n"
+        f"OPENAI_API_BASE=http://litellm:4000/v1\n"
+        f"OPENAI_API_URL=http://litellm:4000/v1\n"
+        f"BASE_URL=http://litellm:4000/v1\n"
+    )
+
+    # Write .env to the resolved workdir so it's present in the container's /workspace
+    env_path = Path(resolved_workdir) / ".env.opencode"
+    env_path.write_text(env_file_content, encoding="utf-8")
+
+    # Environment variables for the container
+    env_vars = [
+        f"LLM_MODEL={model_name}",
+        f"INSTANCE_WORKDIR={resolved_workdir}",
+        f"INSTANCE_OPENCODE_DIR={instance_opencode_dir}",
+        f"OPENAI_API_KEY={api_key}",
+        "OPENAI_BASE_URL=http://litellm:4000/v1",
+        "OPENAI_API_BASE=http://litellm:4000/v1",
+        "OPENAI_API_URL=http://litellm:4000/v1",
+        "BASE_URL=http://litellm:4000/v1",
+    ]
+
+    run_cmd = [*args, "run", "--rm"]
+    for var in env_vars:
+        run_cmd.extend(["-e", var])
+    if not sys.stdin.isatty():
+        run_cmd.append("-T")
+
+    # Volume mounts
+    run_cmd.extend(
+        [
+            "-v",
+            f"{instance_opencode_dir}:/root/.opencode",
+        ]
+    )
+
+    run_cmd.extend(
+        [
+            "--name", f"aimctl-opencode-{instance}",
+            "opencode-cli",
+            "mini",
+            "--standalone",
+            "--session", session_id,
+            "--model", f"openai/{model_name}"
+        ]
+    )
+    run_cmd.extend(ctx.args)
+
+    proc = subprocess.run(run_cmd, env=env, check=False)
+    sys.exit(proc.returncode)
 
 
 if __name__ == "__main__":

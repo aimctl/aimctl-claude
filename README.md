@@ -1,6 +1,6 @@
 # aimctl-claude
 
-**aimctl-claude** is an orchestrator for running multiple, isolated **Claude Code** (`llm-cli`) instances against self-hosted **Ollama** and **vLLM** backends. 
+**aimctl-claude** is an orchestrator for running multiple, isolated **Claude Code** (`llm-cli`) instances against self-hosted **Ollama** and **vLLM** backends.
 
 It uses a single-gateway architecture with **LiteLLM** to route multiple Claude sessions to different local or remote models without requiring a commercial Anthropic account.
 
@@ -34,7 +34,7 @@ Set up your configuration using the interactive wizard:
 ```bash
 aim config init
 ```
-Alternatively, create `~/.config/aimctl/settings.yaml` manually. 
+Alternatively, create `~/.config/aimctl/settings.yaml` manually.
 
 **Example: Mixed Local and Remote Endpoints**
 ```yaml
@@ -49,7 +49,7 @@ endpoints:
   jetstream-api:
     type: vllm
     location: remote
-    api_base: http://localhost:4000/v1
+    api_base: https://api.jetstream.ai/v1 # Replace with the actual API endpoint
     key_ref: jetstream-key  # References key in keys.yaml
 
 models:
@@ -122,7 +122,7 @@ aim claude run "Explain this codebase" --model local-llama
 
 ```
 +-------------------+      +--------------------+
-|   aim CLI (Host)  |      |  LiteLLM Gateway   | 
+|   aim CLI (Host)  |      |  LiteLLM Gateway   |
 |  - Tunnel Mgr     | --->  |  (Docker:4040)     |  |
 |  - Config Val     |      |  - Routes requests |  |
 +-------------------+      +--------------------+  |
@@ -130,8 +130,8 @@ aim claude run "Explain this codebase" --model local-llama
          | (SSH Tunnels)                 | (HTTP/Net) |
          v                              v           v
    +------------+              +-----------+  +------------+
-   | Remote GPU |              | Local Host|  | Docker Oll |
-   | (vLLM/Oll) |              | (Ollama)  |  | (Container) |
+   | Remote GPU |              | Local Host|  | Docker Ol |
+   | (vLLM/Ol) |              | (Ollama)  |  | (Container) |
    +------------+              +-----------+  +------------+
 ```
 
@@ -146,7 +146,7 @@ MIT
 
 ## Appendix: Quick Setup for Local & Jetstream
 
-If you want to quickly replicate the "Mixed Local and Remote" setup (Local Ollama + Jetstream API on port 4000), follow these steps. 
+If you want to quickly replicate the "Mixed Local and Remote" setup (Local Ollama + Jetstream API), follow these steps.
 
 **Note on Security**: API keys are stored in `keys.yaml` rather than `settings.yaml`. This allows you to keep your secrets private while potentially sharing your configuration. The `chmod 600` command ensures that only your user account can read the key file.
 
@@ -167,7 +167,7 @@ endpoints:
   jetstream-api:
     type: vllm
     location: remote
-    api_base: http://localhost:4000/v1
+    api_base: https://api.jetstream.ai/v1 # Replace with the actual API endpoint
     key_ref: jetstream-key
 
 models:

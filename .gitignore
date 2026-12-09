@@ -85,3 +85,4 @@ target/
 ollama_models/
 # Environment files
 .env
+.env.opencode

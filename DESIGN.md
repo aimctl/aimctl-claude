@@ -263,7 +263,7 @@ Contains only optional bearer tokens for protected remote vLLM or reverse-proxie
 ```yaml
 # Leave empty if all Ollama/vLLM endpoints are unauthenticated on localhost/SSH tunnels
 hpc_vllm:
-  api_key: "YOUR_REMOTE_VLLM_BEARER_TOKEN"
+  api_key: "YOUR_REMOTE_VLLM_BEARER_TOKEN" # pragma: allowlist secret
 
 ```
 
@@ -301,7 +301,7 @@ model_list:
     litellm_params:
       model: hosted_vllm/google/gemma-4-31B-it
       api_base: http://host.docker.internal:18000/v1
-      api_key: "YOUR_REMOTE_VLLM_BEARER_TOKEN"
+      api_key: "YOUR_REMOTE_VLLM_BEARER_TOKEN" # pragma: allowlist secret
       timeout: 300
 
 ```
