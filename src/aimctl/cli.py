@@ -685,26 +685,6 @@ def litellm_check(model: str | None, endpoint: str | None) -> None:
         except Exception as exc:
             click.echo(f"{ep_name:<20} [FAIL]     {exc}")
     click.echo("")
-
-        try:
-            api_key = resolve_key(keys, ep.key_ref)
-            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-            req = urllib.request.Request(probe_url, headers=headers)
-            
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-                if ep_type == "ollama":
-                    names = [m.get("name", "") for m in body.get("models", [])]
-                else:
-                    names = [m.get("id", "") for m in body.get("data", [])]
-                
-                for name in sorted(names):
-                    click.echo(f"{ep_name:<20} [OK]       {name}")
-        except Exception as exc:
-            click.echo(f"{ep_name:<20} [FAIL]     {exc}")
-    click.echo("")
-
-
 @litellm.command("list")
 def litellm_list() -> None:
     """List model aliases from the running LiteLLM gateway."""
