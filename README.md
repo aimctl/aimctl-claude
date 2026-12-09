@@ -82,6 +82,71 @@ Hello world
 
 This serves as a minimal placeholder for future functionality.
 
+## Docker‑Compose deployment (Ollama model integration)
+
+The repository now includes a **Docker Compose** setup that runs two services:
+
+1. **Ollama** – a lightweight AI inference server that can serve a variety of
+   locally hosted models (e.g., `llama2`, `phi`, etc.).
+2. **aimctl‑claude** – the Python package you are developing, exposing the
+   `aim` console script.
+
+### Choose a model
+
+Use the CLI to store the desired Ollama model name in a `.env` file:
+
+```bash
+aim ollama llama2   # replace "llama2" with the model you want
+```
+
+This creates a file `/.env` at the repository root containing:
+
+```
+OLLAMA_MODEL=llama2
+```
+
+### Start the containers
+
+Run the Docker‑Compose stack (the `aim` service will wait for Ollama to become
+healthy before starting):
+
+```bash
+aim run
+```
+
+The command internally invokes:
+
+```bash
+docker-compose up --build
+```
+
+You will see the Ollama service start on port **11434** and the `aim`
+container print the placeholder greeting. In a real implementation you could
+extend the `aim` CLI to call the Ollama HTTP API (e.g., `POST /api/chat`) using
+the model name from the `OLLAMA_MODEL` environment variable.
+
+### Stopping the stack
+
+When you are finished, stop and remove the containers with:
+
+```bash
+docker-compose down
+```
+
+### Customising the behaviour
+
+The `docker-compose.yml` file defines the services but does not automatically
+pull the selected model. After the containers are up you can pull the model
+inside the Ollama container (or from the host) with:
+
+```bash
+docker exec -it ollama ollama pull $OLLAMA_MODEL
+```
+
+Replace `$OLLAMA_MODEL` with the model you stored earlier (e.g., `llama2`).
+
+Future enhancements could automate this step in the `aim run` command.
+
 ## License
 
 Specify your project's license here (e.g., MIT, Apache 2.0).
