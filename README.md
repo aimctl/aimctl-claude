@@ -65,6 +65,23 @@ You can also invoke the underlying commands directly (`pre-commit run --all-file
 
 Feel free to expand this structure with additional directories such as `src/`, `tests/`, etc., as your project evolves.
 
+## Running the CLI
+
+Once the project is installed (for example, in editable mode):
+
+```bash
+pip install -e .
+```
+
+the console script **`aim`** becomes available. Running it simply prints a greeting:
+
+```bash
+aim
+Hello world
+```
+
+This serves as a minimal placeholder for future functionality.
+
 ## License
 
 Specify your project's license here (e.g., MIT, Apache 2.0).
