@@ -538,6 +538,10 @@ def litellm_check() -> None:
     settings, keys = ensure_config_files()
     endpoints = settings.endpoints
 
+    # We'll use click.echo for the final table to avoid logging duplication
+    click.echo(f"\n{'ENDPOINT':<20} {'STATUS':<10} {'MODEL'}")
+    click.echo("-" * 60)
+
     for ep_name, ep in endpoints.items():
         ep_type = ep.type
         location = ep.location
@@ -550,23 +554,23 @@ def litellm_check() -> None:
             host = "127.0.0.1"
             port = ep.local_port
             if port is None:
-                log_error(f"[FAIL] {ep_name} ({ep_type}, {location}): missing local_port")
+                click.echo(f"{ep_name:<20} [FAIL]     (missing local_port)")
                 continue
             probe_url = f"http://{host}:{port}/api/tags" if ep_type == "ollama" else f"http://{host}:{port}/v1/models"
         elif location == "remote":
             if not ep.api_base:
-                log_error(f"[FAIL] {ep_name} ({ep_type}, {location}): missing api_base")
+                click.echo(f"{ep_name:<20} [FAIL]     (missing api_base)")
                 continue
             raw = ep.api_base.rstrip("/")
             if ep_type == "ollama" and raw.endswith("/v1"):
                 raw = raw[:-3]
             probe_url = f"{raw}/api/tags" if ep_type == "ollama" else f"{raw}/models"
         else:
-            log_info(f"[docker] {ep_name} ({ep_type}): managed inside Compose network")
+            # Docker internal endpoints can't be probed from host
+            click.echo(f"{ep_name:<20} [DOCKER]   (Internal network)")
             continue
 
         try:
-            # Use API key if available for the endpoint
             api_key = resolve_key(keys, ep.key_ref)
             headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             req = urllib.request.Request(probe_url, headers=headers)
@@ -578,11 +582,11 @@ def litellm_check() -> None:
                 else:
                     names = [m.get("id", "") for m in body.get("data", [])]
                 
-                log_info(f"[OK] {ep_name} ({ep_type}, {location}) -> {len(names)} model(s) visible:")
                 for name in sorted(names):
-                    log_info(f"  - {name}")
-        except Exception as exc:  # noqa: BLE001
-            log_error(f"[FAIL] {ep_name} ({ep_type}, {location}) via {probe_url}: {exc}")
+                    click.echo(f"{ep_name:<20} [OK]       {name}")
+        except Exception as exc:
+            click.echo(f"{ep_name:<20} [FAIL]     {exc}")
+    click.echo("")
 
 
 @litellm.command("list")
