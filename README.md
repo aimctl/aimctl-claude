@@ -34,8 +34,9 @@ Set up your configuration using the interactive wizard:
 ```bash
 aim config init
 ```
-Alternatively, create `~/.config/aimctl/settings.yaml` manually:
+Alternatively, create `~/.config/aimctl/settings.yaml` manually. 
 
+**Example: Mixed Local and Remote Endpoints**
 ```yaml
 models_path: ~/.cache/aimctl/ollama_models
 litellm_port: 4040
@@ -45,20 +46,25 @@ endpoints:
     type: ollama
     location: host
     port: 11434
-  remote-gpu:
-    type: ollama
+  jetstream-api:
+    type: vllm
     location: remote
-    ssh_host: my-gpu-box  # Must exist in ~/.ssh/config
-    remote_port: 11434
-    local_port: 11435
+    api_base: http://localhost:4000/v1
+    key_ref: jetstream-key  # References key in keys.yaml
 
 models:
   - name: local-llama
     endpoint: host-ollama
     model: llama3.2
-  - name: remote-qwen
-    endpoint: remote-gpu
-    model: qwen2.5-coder:32b
+  - name: jetstream
+    endpoint: jetstream-api
+    model: jetstream-gemma4
+```
+
+**Handling API Keys**
+If an endpoint requires a key (like `jetstream-api` above), add it to `~/.config/aimctl/keys.yaml`:
+```yaml
+jetstream-key: "your-api-key-here"
 ```
 
 ### 3. Launching the Stack
