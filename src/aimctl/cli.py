@@ -575,7 +575,8 @@ def litellm_stop() -> None:
 @litellm.command("check")
 @click.option("--model", "-m", help="Verify a specific model alias or ID.")
 @click.option("--endpoint", "-e", help="Filter check to a specific endpoint name.")
-def litellm_check(model: str | None, endpoint: str | None) -> None:
+@click.option("--verbose", "-v", is_flag=True, help="Show request and response details.")
+def litellm_check(model: str | None, endpoint: str | None, verbose: bool = False) -> None:
     """Probe configured endpoints and verify model availability."""
     settings, keys = ensure_config_files()
     endpoints = settings.endpoints
@@ -615,7 +616,13 @@ def litellm_check(model: str | None, endpoint: str | None) -> None:
         ep = endpoints[target_ep_name]
         base_url = resolve_endpoint_base_url(ep)
         # Send a tiny "ping" request
-        payload = json.dumps({"model": target_model, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1})
+        payload_dict = {"model": target_model, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}
+        payload = json.dumps(payload_dict)
+        
+        if verbose:
+            click.echo(f"\n--- Request to {target_ep_name} ---")
+            click.echo(json.dumps(payload_dict, indent=2))
+        
         try:
             api_key = resolve_key(keys, ep.key_ref)
             headers = {
@@ -626,6 +633,16 @@ def litellm_check(model: str | None, endpoint: str | None) -> None:
             req = urllib.request.Request(base_url if ep.type == "ollama" else f"{base_url}/chat/completions", 
                                          data=payload.encode("utf-8"), headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=10) as resp:
+                if verbose:
+                    response_body = resp.read().decode("utf-8")
+                    click.echo(f"\n--- Response from {target_ep_name} ---")
+                    try:
+                        click.echo(json.dumps(json.loads(response_body), indent=2))
+                    except:
+                        click.echo(response_body)
+                else:
+                    resp.read()
+                
                 click.echo(f"✅ Model '{model}' is WORKING on endpoint '{target_ep_name}'")
         except Exception as e:
             raise click.ClickException(f"Model '{model}' is NOT working on endpoint '{target_ep_name}': {e}")
