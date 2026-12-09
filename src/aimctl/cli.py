@@ -685,32 +685,6 @@ def litellm_check(model: str | None, endpoint: str | None) -> None:
         except Exception as exc:
             click.echo(f"{ep_name:<20} [FAIL]     {exc}")
     click.echo("")
-        ep_type = ep.type
-        location = ep.location
-
-        if location == "host":
-            host = "127.0.0.1"
-            port = ep.port or (11434 if ep_type == "ollama" else 8000)
-            probe_url = f"http://{host}:{port}/api/tags" if ep_type == "ollama" else f"http://{host}:{port}/v1/models"
-        elif location == "remote" and ep.ssh_host:
-            host = "127.0.0.1"
-            port = ep.local_port
-            if port is None:
-                click.echo(f"{ep_name:<20} [FAIL]     (missing local_port)")
-                continue
-            probe_url = f"http://{host}:{port}/api/tags" if ep_type == "ollama" else f"http://{host}:{port}/v1/models"
-        elif location == "remote":
-            if not ep.api_base:
-                click.echo(f"{ep_name:<20} [FAIL]     (missing api_base)")
-                continue
-            raw = ep.api_base.rstrip("/")
-            if ep_type == "ollama" and raw.endswith("/v1"):
-                raw = raw[:-3]
-            probe_url = f"{raw}/api/tags" if ep_type == "ollama" else f"{raw}/models"
-        else:
-            # Docker internal endpoints can't be probed from host
-            click.echo(f"{ep_name:<20} [DOCKER]   (Internal network)")
-            continue
 
         try:
             api_key = resolve_key(keys, ep.key_ref)
