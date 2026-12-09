@@ -398,7 +398,7 @@ def wait_for_litellm(url: str, timeout_sec: int = 60) -> None:
     raise click.ClickException(f"LiteLLM did not become healthy at {url} within {timeout_sec}s.")
 
 
-def verify_upstream_models(settings: Settings) -> None:
+def verify_upstream_models(settings: Settings, keys: dict) -> None:
     """Ensure all configured models are actually serving on their endpoints."""
     log_info("Verifying upstream model availability...")
     endpoints = settings.endpoints
@@ -416,7 +416,12 @@ def verify_upstream_models(settings: Settings) -> None:
         probe_url = f"{base_url}/api/tags" if ep.type == "ollama" else f"{base_url}/models"
         
         try:
-            with urllib.request.urlopen(probe_url, timeout=5) as resp:
+            # Use API key if available for the endpoint
+            api_key = resolve_key(keys, ep.key_ref)
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            req = urllib.request.Request(probe_url, headers=headers)
+            
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 if ep.type == "ollama":
                     models = [m.get("name", "") for m in body.get("models", [])]
@@ -512,7 +517,7 @@ def litellm_start() -> None:
     if use_docker_ollama:
         pull_docker_models(settings)
         
-    verify_upstream_models(settings)
+    verify_upstream_models(settings, keys)
 
 
 @litellm.command("stop")
@@ -529,7 +534,7 @@ def litellm_stop() -> None:
 @litellm.command("check")
 def litellm_check() -> None:
     """Probe configured endpoints and verify model availability."""
-    settings, _ = ensure_config_files()
+    settings, keys = ensure_config_files()
     endpoints = settings.endpoints
 
     for ep_name, ep in endpoints.items():
@@ -560,7 +565,12 @@ def litellm_check() -> None:
             continue
 
         try:
-            with urllib.request.urlopen(probe_url, timeout=5) as resp:
+            # Use API key if available for the endpoint
+            api_key = resolve_key(keys, ep.key_ref)
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            req = urllib.request.Request(probe_url, headers=headers)
+            
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 if ep_type == "ollama":
                     names = [m.get("name", "") for m in body.get("models", [])]
