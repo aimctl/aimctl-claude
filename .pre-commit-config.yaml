@@ -1,0 +1,61 @@
+# .pre-commit-config.yaml
+# This configuration sets up a standard Python development workflow using
+# popular formatting, import‑sorting, linting, and type‑checking tools.
+#
+# After committing this file, run the following commands to install the
+# pre‑commit hooks locally:
+#   pip install pre-commit        # install the pre‑commit package
+#   pre-commit install            # install the git hook scripts
+#   pre-commit run --all-files    # run the hooks against the current repo
+#
+# The configuration uses the "stable" tag for each repository, which pulls the
+# latest stable release of the tool at the time of installation. Feel free to
+# pin specific versions if you need reproducible builds.
+
+repos:
+  # Black – the uncompromising Python code formatter
+  - repo: https://github.com/psf/black
+    rev: stable
+    hooks:
+      - id: black
+        language_version: python3
+
+  # isort – sorts imports; configured to be compatible with Black's style
+  - repo: https://github.com/PyCQA/isort
+    rev: stable
+    hooks:
+      - id: isort
+        name: isort (python)
+        args: ["--profile", "black"]
+        language_version: python3
+
+  # flake8 – style guide enforcement and linting
+  - repo: https://github.com/pycqa/flake8
+    rev: stable
+    hooks:
+      - id: flake8
+        additional_dependencies:
+          - flake8-bugbear
+          - flake8-comprehensions
+        language_version: python3
+
+  # mypy – static type checking
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: stable
+    hooks:
+      - id: mypy
+        additional_dependencies: []  # add type stubs as needed, e.g., types-requests
+        language_version: python3
+
+  # pre-commit-hooks – generic secret detection (AWS credentials, private keys, etc.)
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: detect-aws-credentials
+      - id: detect-private-key
+
+  # detect-secrets – scans for high‑entropy strings that may be secrets
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.4.0
+    hooks:
+      - id: detect-secrets

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aimctl-claude"
+version = "0.1.0"
+description = "Python starter for aimctl-claude"
+readme = "README.md"
+requires-python = ">=3.15.2,<3.16"
+license = {text = "MIT"}
+authors = [{name = "Your Name", email = "you@example.com"}]
+dependencies = []
+
+[project.scripts]
+aim = "aim.main:main"
+
+[tool.setuptools]
+package-dir = {"": "src"}
+packages = ["aim"]

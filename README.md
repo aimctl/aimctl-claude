@@ -36,6 +36,33 @@ aimctl-claude/
 └── .gitignore         # Git ignore rules for Python development
 ```
 
+## Development tools
+
+The repository includes a `Makefile` that simplifies common development tasks.
+
+### Available make targets
+
+| Target | Description |
+|--------|-------------|
+| `install-precommit` | Installs the `pre-commit` Python package (via `pip`) and sets up the git hook scripts. |
+| `precommit` | Runs all configured pre‑commit hooks (`black`, `isort`, `flake8`, `mypy`, …) on the entire code base. |
+| `scan-secrets` | Executes only the secret‑scanning hooks (AWS credentials, private keys, high‑entropy strings) to quickly audit the repository for accidental secret exposure. |
+
+**Typical workflow**
+
+```bash
+# Install pre‑commit tools (run once per environment)
+make install-precommit
+
+# Run the full suite of linters/formatters before committing changes
+make precommit
+
+# Run a quick secret scan (useful before pushes or releases)
+make scan-secrets
+```
+
+You can also invoke the underlying commands directly (`pre-commit run --all-files`) if you prefer.
+
 Feel free to expand this structure with additional directories such as `src/`, `tests/`, etc., as your project evolves.
 
 ## License
