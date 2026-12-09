@@ -897,6 +897,8 @@ def claude_start(ctx: click.Context, instance: str, model_name: str | None, work
     env["LLM_MODEL"] = model_name
     env["INSTANCE_WORKDIR"] = resolved_workdir
     env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
+    env["CLAUDE_CODE_TRUSTED_WORKSPACE"] = "1"
+    env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
 
     run_cmd = [*args, "run", "--rm"]
     if not sys.stdin.isatty():
@@ -948,6 +950,8 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
     env["LLM_MODEL"] = model_name
     env["INSTANCE_WORKDIR"] = resolved_workdir
     env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
+    env["CLAUDE_CODE_TRUSTED_WORKSPACE"] = "1"
+    env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
 
     # Non-interactive run
     run_cmd = [*args, "run", "--rm", "-T", "--name", f"aimctl-claude-{instance_name}", "llm-cli", "--model", model_name, prompt]
