@@ -373,6 +373,9 @@ def compose_base_args(settings: Settings, include_docker_ollama: bool = False) -
     env["OLLAMA_MODELS_PATH"] = models_path
     env["LITELLM_CONFIG_PATH"] = str(GENERATED_LITELLM_PATH)
     env["LITELLM_HOST_PORT"] = str(settings.litellm_port)
+    # Global Claude Code overrides
+    env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
+    env["CLAUDE_CODE_TRUSTED_WORKSPACE"] = "1"
 
     args = ["docker", "compose"]
     if include_docker_ollama:
@@ -922,8 +925,6 @@ def claude_start(ctx: click.Context, instance: str, model_name: str | None, work
     env["LLM_MODEL"] = model_name
     env["INSTANCE_WORKDIR"] = resolved_workdir
     env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
-    env["CLAUDE_CODE_TRUSTED_WORKSPACE"] = "1"
-    env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
 
     run_cmd = [*args, "run", "--rm"]
     if not sys.stdin.isatty():
@@ -975,8 +976,6 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
     env["LLM_MODEL"] = model_name
     env["INSTANCE_WORKDIR"] = resolved_workdir
     env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
-    env["CLAUDE_CODE_TRUSTED_WORKSPACE"] = "1"
-    env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
 
     # Non-interactive run
     run_cmd = [*args, "run", "--rm", "-T", "--name", f"aimctl-claude-{instance_name}", "llm-cli", "--model", model_name, prompt]
