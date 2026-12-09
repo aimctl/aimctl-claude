@@ -163,6 +163,71 @@ Replace `$OLLAMA_MODEL` with the model you stored earlier (e.g., `llama2`).
 
 Future enhancements could automate this step in the `aim run` command.
 
+## Advanced Usage
+
+### Running the `aim` CLI inside the Docker container
+
+The `aim` console script is the entry‑point for the container built from the
+local `Dockerfile`. If you need to execute a sub‑command directly inside the
+container (for example, to test the model integration without starting the full
+stack), you can use `docker-compose run`:
+
+```bash
+docker-compose run aim ollama llama2   # stores the model name and exits
+docker-compose run aim config set-models-path /path/to/shared/models
+```
+
+These commands behave exactly as the local CLI equivalents because the container
+shares the same source code via the image build.
+
+### Model management
+
+* **Pull a model** – after the stack is up, download the selected model into the
+  shared cache:
+  ```bash
+  docker exec -it ollama ollama pull $OLLAMA_MODEL
+  ```
+* **Change the storage location** – update the path via the CLI (as described
+  earlier) or edit `settings.yaml` manually. The new location will be mounted into
+  the Ollama container on the next `aim run`.
+* **Multiple containers** – because the model directory is mounted as a volume,
+  you can start several `aimctl-claude` services that all reuse the same cached
+  models without re‑downloading.
+
+## Architecture Overview
+
+```
++-------------------+      +--------------------+
+|  aimctl‑claude    |      |  Ollama Service    |
+|  (Python CLI)    |<---->|  (Model Server)    |
+|  - `aim` entry   |  env |  - Serves models   |
+|    script        | var  |  - Stores cache    |
+|  - Config via    |      |  - Exposes 11434   |
+|    `settings.yaml`|      +--------------------+
++-------------------+        ^          ^
+           ^                 |          |
+           |                 |          |
+   Docker‑Compose orchestrates both services, sharing the model cache via a
+   bind‑mount (`OLLAMA_MODELS_PATH`).
+```
+
+The CLI writes the selected model name (`OLLAMA_MODEL`) and the model cache path
+(`OLLAMA_MODELS_PATH`) to a `.env` file which Docker‑Compose reads. This keeps the
+configuration source‑controlled while allowing runtime overrides.
+
+## Development & Testing
+
+* **Pre‑commit hooks** – run `make install-precommit` once, then use `make
+  precommit` to format, sort imports, lint, and type‑check the code.
+* **Running tests** – if you add a test suite (e.g., using `pytest`), you can
+  execute it inside the container to ensure the same environment:
+  ```bash
+  docker-compose run aim pytest
+  ```
+* **Contributing** – fork the repository, create a feature branch, and submit a
+  pull request. The CI pipeline (when added) will run the pre‑commit checks
+  automatically.
+
 ## License
 
 Specify your project's license here (e.g., MIT, Apache 2.0).
