@@ -573,16 +573,118 @@ def litellm_stop() -> None:
 
 
 @litellm.command("check")
-def litellm_check() -> None:
+@click.option("--model", "-m", help="Verify a specific model alias or ID.")
+@click.option("--endpoint", "-e", help="Filter check to a specific endpoint name.")
+def litellm_check(model: str | None, endpoint: str | None) -> None:
     """Probe configured endpoints and verify model availability."""
     settings, keys = ensure_config_files()
     endpoints = settings.endpoints
 
-    # We'll use click.echo for the final table to avoid logging duplication
+    # Case 1: Specific model verification
+    if model:
+        # Resolve alias to actual model and endpoint
+        model_entry = next((m for m in settings.models if m.name == model), None)
+        if model_entry:
+            target_model = model_entry.model
+            target_ep_name = model_entry.endpoint
+        else:
+            target_model = model # Assume it's a raw ID
+            # Find any endpoint that might have this model or use the provided one
+            if endpoint and endpoint in endpoints:
+                target_ep_name = endpoint
+            else:
+                # Search all endpoints for this model
+                target_ep_name = None
+                for ep_name, ep in endpoints.items():
+                    try:
+                        api_key = resolve_key(keys, ep.key_ref)
+                        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+                        base_url = resolve_endpoint_base_url(ep)
+                        probe_url = f"{base_url}/api/tags" if ep.type == "ollama" else f"{base_url}/models"
+                        with urllib.request.urlopen(urllib.request.Request(probe_url, headers=headers), timeout=5) as resp:
+                            body = json.loads(resp.read().decode("utf-8"))
+                            models = [m.get("name", "") for m in body.get("models", [])] if ep.type == "ollama" else [m.get("id", "") for m in body.get("data", [])]
+                            if any(target_model in m for m in models):
+                                target_ep_name = ep_name
+                                break
+                    except: continue
+        
+        if not target_ep_name:
+            raise click.ClickException(f"Could not find model '{model}' on any configured endpoint.")
+        
+        ep = endpoints[target_ep_name]
+        base_url = resolve_endpoint_base_url(ep)
+        # Send a tiny "ping" request
+        payload = json.dumps({"model": target_model, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1})
+        try:
+            api_key = resolve_key(keys, ep.key_ref)
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            } if api_key else {"Content-Type": "application/json"}
+            
+            req = urllib.request.Request(base_url if ep.type == "ollama" else f"{base_url}/chat/completions", 
+                                         data=payload.encode("utf-8"), headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                click.echo(f"✅ Model '{model}' is WORKING on endpoint '{target_ep_name}'")
+        except Exception as e:
+            raise click.ClickException(f"Model '{model}' is NOT working on endpoint '{target_ep_name}': {e}")
+        return
+
+    # Case 2: Full health check (original behavior)
+    # Filter endpoints if --endpoint is provided
+    target_endpoints = endpoints if not endpoint else {k: v for k, v in endpoints.items() if k == endpoint}
+    if not target_endpoints and endpoint:
+        raise click.ClickException(f"Endpoint '{endpoint}' not found in settings.yaml.")
+
     click.echo(f"\n{'ENDPOINT':<20} {'STATUS':<10} {'MODEL'}")
     click.echo("-" * 60)
 
-    for ep_name, ep in endpoints.items():
+    for ep_name, ep in target_endpoints.items():
+        ep_type = ep.type
+        location = ep.location
+
+        if location == "host":
+            host = "127.0.0.1"
+            port = ep.port or (11434 if ep_type == "ollama" else 8000)
+            probe_url = f"http://{host}:{port}/api/tags" if ep_type == "ollama" else f"http://{host}:{port}/v1/models"
+        elif location == "remote" and ep.ssh_host:
+            host = "127.0.0.1"
+            port = ep.local_port
+            if port is None:
+                click.echo(f"{ep_name:<20} [FAIL]     (missing local_port)")
+                continue
+            probe_url = f"http://{host}:{port}/api/tags" if ep_type == "ollama" else f"http://{host}:{port}/v1/models"
+        elif location == "remote":
+            if not ep.api_base:
+                click.echo(f"{ep_name:<20} [FAIL]     (missing api_base)")
+                continue
+            raw = ep.api_base.rstrip("/")
+            if ep_type == "ollama" and raw.endswith("/v1"):
+                raw = raw[:-3]
+            probe_url = f"{raw}/api/tags" if ep_type == "ollama" else f"{raw}/models"
+        else:
+            # Docker internal endpoints can't be probed from host
+            click.echo(f"{ep_name:<20} [DOCKER]   (Internal network)")
+            continue
+
+        try:
+            api_key = resolve_key(keys, ep.key_ref)
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            req = urllib.request.Request(probe_url, headers=headers)
+            
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                if ep_type == "ollama":
+                    names = [m.get("name", "") for m in body.get("models", [])]
+                else:
+                    names = [m.get("id", "") for m in body.get("data", [])]
+                
+                for name in sorted(names):
+                    click.echo(f"{ep_name:<20} [OK]       {name}")
+        except Exception as exc:
+            click.echo(f"{ep_name:<20} [FAIL]     {exc}")
+    click.echo("")
         ep_type = ep.type
         location = ep.location
 
