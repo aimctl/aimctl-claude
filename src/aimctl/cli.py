@@ -407,6 +407,7 @@ def generate_claude_config(settings: Settings, keys: dict, model_name: str, conf
             "ANTHROPIC_BASE_URL": "http://litellm:4000",
             "ANTHROPIC_AUTH_TOKEN": api_key,
             "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
+            "CLAUDE_CODE_TRUSTED_WORKSPACE": "1",
         },
         "permissions": {
             "defaultMode": "auto",
