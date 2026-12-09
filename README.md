@@ -146,7 +146,9 @@ MIT
 
 ## Appendix: Quick Setup for Local & Jetstream
 
-If you want to quickly replicate the "Mixed Local and Remote" setup (Local Ollama + Jetstream API on port 4000), run these commands:
+If you want to quickly replicate the "Mixed Local and Remote" setup (Local Ollama + Jetstream API on port 4000), follow these steps. 
+
+**Note on Security**: API keys are stored in `keys.yaml` rather than `settings.yaml`. This allows you to keep your secrets private while potentially sharing your configuration. The `chmod 600` command ensures that only your user account can read the key file.
 
 ```bash
 # 1. Create config directory
@@ -177,9 +179,9 @@ models:
     model: jetstream-gemma4
 EOF
 
-# 3. Setup keys.yaml (Replace with your actual key)
+# 3. Setup keys.yaml (Replace YOUR_KEY_HERE with your actual API key)
 cat << 'EOF' > ~/.config/aimctl/keys.yaml
-jetstream-key: "your-api-key-here"
+jetstream-key: "YOUR_KEY_HERE"
 EOF
 chmod 600 ~/.config/aimctl/keys.yaml
 
