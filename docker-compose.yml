@@ -29,6 +29,8 @@ services:
       - "127.0.0.1:${LITELLM_HOST_PORT:-4040}:4000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    environment:
+      - LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY=true
     command: ["--config", "/config/litellm.generated.yaml", "--port", "4000"]
     volumes:
       - ${LITELLM_CONFIG_PATH}:/config/litellm.generated.yaml:ro
