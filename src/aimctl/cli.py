@@ -430,7 +430,8 @@ def verify_upstream_models(settings: Settings, keys: dict) -> None:
                 
                 if not any(model_id in m for m in models):
                     log_warn(f"Model '{model_id}' not found on endpoint '{ep_name}' ({base_url}).")
-                    log_info(f"Try: 'ollama pull {model_id}' or check your vLLM server.")
+                    log_info(f"Available models on this server: {models}")
+                    log_info(f"Try updating your settings.yaml to use one of the names above.")
         except Exception as e:
             log_error(f"Could not reach endpoint '{ep_name}' at {base_url}: {e}")
 
