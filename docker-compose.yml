@@ -45,15 +45,15 @@ services:
     environment:
       - ANTHROPIC_BASE_URL=http://litellm:4000
       - ANTHROPIC_AUTH_TOKEN=sk-aimctl-local-proxy
-      - ANTHROPIC_MODEL=${LLM_MODEL}
-      - CLAUDE_CODE_SUBAGENT_MODEL=${LLM_MODEL}
-      - ANTHROPIC_DEFAULT_HAIKU_MODEL=${LLM_MODEL}
-      - ANTHROPIC_DEFAULT_SONNET_MODEL=${LLM_MODEL}
-      - ANTHROPIC_DEFAULT_OPUS_MODEL=${LLM_MODEL}
+      - ANTHROPIC_MODEL=${LLM_MODEL:-default}
+      - CLAUDE_CODE_SUBAGENT_MODEL=${LLM_MODEL:-default}
+      - ANTHROPIC_DEFAULT_HAIKU_MODEL=${LLM_MODEL:-default}
+      - ANTHROPIC_DEFAULT_SONNET_MODEL=${LLM_MODEL:-default}
+      - ANTHROPIC_DEFAULT_OPUS_MODEL=${LLM_MODEL:-default}
       - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     volumes:
       - ${INSTANCE_WORKDIR:-.}:/workspace
-      - ${INSTANCE_CLAUDE_DIR}:/root/.claude
+      - ${INSTANCE_CLAUDE_DIR:-/tmp/aimctl-claude}:/root/.claude
     working_dir: /workspace
     depends_on:
       litellm:
