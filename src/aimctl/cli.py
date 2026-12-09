@@ -277,30 +277,33 @@ def close_ssh_tunnels() -> None:
         TUNNELS_STATE_PATH.unlink()
 
 
-def resolve_endpoint_base_url(ep: Endpoint) -> str:
+def resolve_endpoint_base_url(ep: Endpoint, for_container: bool = False) -> str:
     ep_type = ep.type
     location = ep.location
 
     if location == "docker":
-        base = "http://ollama:11434"
+        # If we are in a container, use the service name. Otherwise, we can't reach it directly.
+        return "http://ollama:11434" if for_container else "http://localhost:11434"
     elif location == "host":
         port = ep.port or (11434 if ep_type == "ollama" else 8000)
-        base = f"http://host.docker.internal:{port}"
+        host_name = "host.docker.internal" if for_container else "127.0.0.1"
+        return f"http://{host_name}:{port}"
     elif location == "remote":
         if ep.ssh_host:
             local_port = ep.local_port
             if local_port is None:
                 raise click.ClickException(f"Endpoint requires local_port for remote SSH host {ep.ssh_host}")
-            base = f"http://host.docker.internal:{local_port}"
+            host_name = "host.docker.internal" if for_container else "127.0.0.1"
+            return f"http://{host_name}:{local_port}"
         else:
             if not ep.api_base:
                 raise click.ClickException("Endpoint requires api_base for remote location without ssh_host")
             raw_base = ep.api_base.rstrip("/")
             if ep_type == "ollama" and raw_base.endswith("/v1"):
                 raw_base = raw_base[:-3]
-            base = raw_base
-    else:
-        raise click.ClickException(f"Unsupported endpoint location: {location}")
+            return raw_base
+    
+    raise click.ClickException(f"Unknown endpoint location: {location}")
 
     if ep_type == "vllm" and not base.endswith("/v1"):
         base = f"{base}/v1"
@@ -323,7 +326,7 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
 
         ep = endpoints[ep_name]
         ep_type = ep.type
-        api_base = resolve_endpoint_base_url(ep)
+        api_base = resolve_endpoint_base_url(ep, for_container=True)
 
         if ep_type == "ollama":
             prefixed_model = (
