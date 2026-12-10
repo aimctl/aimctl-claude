@@ -1389,6 +1389,10 @@ def opencode_start(
         "OPENAI_API_BASE=http://host.docker.internal:4040/v1",
         "OPENAI_API_URL=http://host.docker.internal:4040/v1",
         "BASE_URL=http://host.docker.internal:4040/v1",
+        # OpenCode specific variables
+        f"OPENCODE_API_KEY={api_key}",
+        "OPENCODE_API_BASE=http://host.docker.internal:4040/v1",
+        f"OPENCODE_MODEL=openai/{model_name}",
     ]
 
     if detach:
