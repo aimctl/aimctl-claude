@@ -41,7 +41,7 @@ direnv:
 # Convenience target that creates the venv, writes the direnv configuration,
 # and installs pre‑commit hooks. After running, simply `direnv allow` (which is
 # also executed here) and the environment will be ready.
-setup: uv-venv direnv install-precommit
+setup: uv-venv direnv install-precommit install
 	@echo "Development environment ready. Use 'direnv allow' (already run) to load,"
 	@echo "or source .venv/bin/activate manually."
 
