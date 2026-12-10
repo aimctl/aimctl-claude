@@ -125,7 +125,11 @@ def ensure_config_files() -> tuple[Settings, dict[str, Any]]:
                     if "endpoints" in extra_data:
                         settings_data.setdefault("endpoints", {}).update(extra_data["endpoints"])
                     if "models" in extra_data:
-                        settings_data.setdefault("models", []).extend(extra_data["models"])
+                        # Deduplicate models by name
+                        models_map = {m["name"]: m for m in settings_data.setdefault("models", [])}
+                        for m in extra_data["models"]:
+                            models_map[m["name"]] = m
+                        settings_data["models"] = list(models_map.values())
                 except Exception as e:
                     log_warn(f"Could not load extra settings from {path}: {e}")
 
@@ -379,7 +383,7 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
     models = settings.models
     timeout = settings.defaults.request_timeout
 
-    model_list: list[dict[str, Any]] = []
+    model_map: dict[str, dict[str, Any]] = {}
     for entry in models:
         alias = entry.name
         ep_name = entry.endpoint
@@ -426,8 +430,10 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
                 f"Unsupported endpoint type '{ep_type}' on '{ep_name}'."
             )
 
-        model_list.append({"model_name": alias, "litellm_params": params})
-        model_list.append({"model_name": f"openai/{alias}", "litellm_params": params})
+        # Only use the openai/ prefix for the alias to avoid confusion
+        model_map[f"openai/{alias}"] = params
+
+    model_list = [{"model_name": k, "litellm_params": v} for k, v in model_map.items()]
 
     # Get the master key for the general settings
     master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
@@ -715,6 +721,55 @@ def main(ctx: click.Context, verbose: bool) -> None:
 @main.group()
 def litellm() -> None:
     """Manage the shared LiteLLM gateway and SSH tunnels."""
+
+
+@litellm.command("test")
+def litellm_test() -> None:
+    """Test connectivity to each configured model via the LiteLLM gateway."""
+    settings, keys = ensure_config_files()
+    # Try several possible keys for master key
+    master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
+
+    if not settings.models:
+        click.echo("No models configured to test.")
+        return
+
+    click.echo(f"\nTesting connectivity to {len(settings.models)} models... (Timeout: 60s)\n")
+    click.echo(f"{'Alias':<25} {'Status':<10} {'Response/Error'}")
+    click.echo("-" * 60)
+
+    for m in settings.models:
+        alias = m.name
+        try:
+            # Mimic a simple chat completion request
+            data = json.dumps({
+                "model": f"openai/{alias}",
+                "messages": [{"role": "user", "content": "hello"}]
+            }).encode("utf-8")
+
+            req = urllib.request.Request(
+                "http://localhost:4040/v1/chat/completions",
+                data=data,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {master_key}"
+                }
+            )
+
+            with urllib.request.urlopen(req, timeout=60) as response:
+                res_data = json.loads(response.read().decode("utf-8"))
+                # If we get here, the model responded
+                content = res_data.get("choices", [{}])[0].get("message", {}).get("content", "No content").strip()
+                click.echo(f"{alias:<25} \x1b[32m✔ SUCCESS\x1b[0m  {content[:50]}...")
+
+        except urllib.error.HTTPError as e:
+            click.echo(f"{alias:<25} \x1b[31m✘ FAILED\x1b[0m   HTTP {e.code}: {e.reason}")
+        except urllib.error.URLError as e:
+            click.echo(f"{alias:<25} \x1b[31m✘ FAILED\x1b[0m   URL Error: {e.reason}")
+        except Exception as e:
+            click.echo(f"{alias:<25} \x1b[31m✘ FAILED\x1b[0m   Error: {str(e)}")
+
+    click.echo("\n")
 
 
 @litellm.command("models")
@@ -1290,24 +1345,21 @@ def opencode_start(
 
     session_id = instance if instance.startswith("ses") else f"ses-{instance}"
 
-    # Resolve the actual API key for the chosen model's endpoint
-    model_entry = next((m for m in settings.models if m.name == model_name), None)
-    api_key = "sk-placeholder" # pragma: allowlist secret
-    if model_entry:
-        ep = settings.endpoints.get(model_entry.endpoint)
-        if ep:
-            api_key = resolve_key(keys, ep.key_ref) or "sk-placeholder"
+    # Use the Master Key for the OpenCode container to ensure full access to all aliases
+    master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
+    api_key = master_key
 
     # Environment variables for the container
+    # We use host.docker.internal:4040 to match the host's access to the gateway
     env_vars = [
         f"LLM_MODEL={model_name}",
         f"INSTANCE_WORKDIR={resolved_workdir}",
         f"INSTANCE_OPENCODE_DIR={instance_opencode_dir}",
         f"OPENAI_API_KEY={api_key}",
-        "OPENAI_BASE_URL=http://litellm:4000/v1",
-        "OPENAI_API_BASE=http://litellm:4000/v1",
-        "OPENAI_API_URL=http://litellm:4000/v1",
-        "BASE_URL=http://litellm:4000/v1",
+        "OPENAI_BASE_URL=http://host.docker.internal:4040/v1",
+        "OPENAI_API_BASE=http://host.docker.internal:4040/v1",
+        "OPENAI_API_URL=http://host.docker.internal:4040/v1",
+        "BASE_URL=http://host.docker.internal:4040/v1",
     ]
 
     if detach:
@@ -1331,19 +1383,24 @@ def opencode_start(
             "--model", f"openai/{model_name}"
         ])
         run_cmd.extend(ctx.args)
+
+        log_info(f"Starting OpenCode instance '{instance}' in background (port {port if port else 'default'}).")
+        proc = subprocess.run(run_cmd, env=env, check=False)
+        sys.exit(proc.returncode)
     else:
-        # For interactive mode, we use 'docker compose run' as before
-        run_cmd = [*args, "run", "--rm"]
+        # For interactive mode, we use 'docker run' to ensure TTY and name control
+        run_cmd = [
+            "docker", "run", "--rm", "-it",
+            "--name", f"aimctl-opencode-{instance}",
+            "--network", "aimctl_default",
+        ]
         for var in env_vars:
             run_cmd.extend(["-e", var])
-        if not sys.stdin.isatty():
-            run_cmd.append("-T")
         run_cmd.extend(["-v", f"{instance_opencode_dir}:/root/.opencode"])
         if port:
             run_cmd.extend(["-p", f"{port}:8000"])
         run_cmd.extend([
-            "--name", f"aimctl-opencode-{instance}",
-            "opencode-cli",
+            "aimctl-opencode-cli",
             "mini",
             "--standalone",
             "--session", session_id,
@@ -1351,11 +1408,11 @@ def opencode_start(
         ])
         run_cmd.extend(ctx.args)
 
-    if detach:
-        log_info(f"Starting OpenCode instance '{instance}' in background (port {port if port else 'default'}).")
+        # Use os.execvp to replace the current process and maintain TTY
+        import os
+        os.environ.update(env)
+        os.execvp(run_cmd[0], run_cmd)
 
-    proc = subprocess.run(run_cmd, env=env, check=False)
-    sys.exit(proc.returncode)
 
 @opencode.command("list")
 def opencode_list() -> None:
