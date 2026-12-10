@@ -1328,7 +1328,7 @@ def write_opencode_config(config_dir, model_name, api_key):
                 },
                 "models": {
                     model_name: {
-                        "modelID": model_name,
+                        "modelID": f"openai/{model_name}",
                         "capabilities": {
                             "tools": True,
                             "input": ["text"],
@@ -1415,7 +1415,7 @@ def opencode_start(
     # Environment variables for the container
     # We use host.docker.internal:4040 to match the host's access to the gateway
     env_vars = [
-        f"LLM_MODEL=litellm/{model_name}",
+        f"LLM_MODEL=openai/{model_name}",
         f"INSTANCE_WORKDIR={resolved_workdir}",
         f"INSTANCE_OPENCODE_DIR={instance_opencode_dir}",
         f"OPENAI_API_KEY={api_key}",
@@ -1427,6 +1427,7 @@ def opencode_start(
         f"OPENCODE_API_KEY={api_key}",
         "OPENCODE_API_BASE=http://host.docker.internal:4040/v1",
         f"OPENCODE_MODEL=litellm/{model_name}",
+        "OPENCODE_CONFIG=/root/.opencode/opencode.json",
     ]
 
     # Remove existing container with the same name to avoid conflicts
