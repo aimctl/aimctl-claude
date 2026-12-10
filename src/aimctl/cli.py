@@ -1395,6 +1395,10 @@ def opencode_start(
         f"OPENCODE_MODEL=openai/{model_name}",
     ]
 
+    # Remove existing container with the same name to avoid conflicts
+    container_name = f"aimctl-opencode-{instance}"
+    subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+
     if detach:
         # For detached mode, we use 'docker run -dt' to provide the TTY that 'opencode mini' requires
         # while still running in the background.
