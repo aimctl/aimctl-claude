@@ -1246,10 +1246,23 @@ def opencode() -> None:
     type=click.Path(file_okay=False, path_type=Path),
     help="Host workspace directory",
 )
+@click.option(
+    "--port",
+    "-p",
+    type=int,
+    help="Host port to map to the OpenCode server (e.g. 8080).",
+)
+@click.option(
+    "--detach",
+    "-d",
+    is_flag=True,
+    help="Run the instance in the background.",
+)
 @click.pass_context
 def opencode_start(
-    ctx: click.Context, instance: str, model_name: str | None, workdir: Path
+    ctx: click.Context, instance: str, model_name: str | None, workdir: Path, port: int | None, detach: bool
 ) -> None:
+    """Launch isolated OpenCode CLI instances against the shared LiteLLM gateway."""
     settings, keys = ensure_config_files()
 
     # Interactive Model Picker if model_name is omitted
@@ -1275,31 +1288,15 @@ def opencode_start(
         settings, include_docker_ollama=needs_docker_ollama(settings)
     )
 
-    # Run opencode mini for interactive session
-    # Use --standalone to start a private server inside the container
     session_id = instance if instance.startswith("ses") else f"ses-{instance}"
 
     # Resolve the actual API key for the chosen model's endpoint
-    settings, keys = ensure_config_files()
     model_entry = next((m for m in settings.models if m.name == model_name), None)
     api_key = "sk-placeholder" # pragma: allowlist secret
     if model_entry:
         ep = settings.endpoints.get(model_entry.endpoint)
         if ep:
             api_key = resolve_key(keys, ep.key_ref) or "sk-placeholder"
-
-    # We will write these to a .env file in the workspace to ensure the internal server sees them
-    env_file_content = (
-        f"OPENAI_API_KEY={api_key}\n"
-        f"OPENAI_BASE_URL=http://litellm:4000/v1\n"
-        f"OPENAI_API_BASE=http://litellm:4000/v1\n"
-        f"OPENAI_API_URL=http://litellm:4000/v1\n"
-        f"BASE_URL=http://litellm:4000/v1\n"
-    )
-
-    # Write .env to the resolved workdir so it's present in the container's /workspace
-    env_path = Path(resolved_workdir) / ".env.opencode"
-    env_path.write_text(env_file_content, encoding="utf-8")
 
     # Environment variables for the container
     env_vars = [
@@ -1313,34 +1310,90 @@ def opencode_start(
         "BASE_URL=http://litellm:4000/v1",
     ]
 
-    run_cmd = [*args, "run", "--rm"]
-    for var in env_vars:
-        run_cmd.extend(["-e", var])
-    if not sys.stdin.isatty():
-        run_cmd.append("-T")
-
-    # Volume mounts
-    run_cmd.extend(
-        [
-            "-v",
-            f"{instance_opencode_dir}:/root/.opencode",
+    if detach:
+        # For detached mode, we use 'docker run -dt' to provide the TTY that 'opencode mini' requires
+        # while still running in the background.
+        run_cmd = [
+            "docker", "run", "-dt",
+            "--name", f"aimctl-opencode-{instance}",
+            "--network", "aimctl_default",
         ]
-    )
-
-    run_cmd.extend(
-        [
+        for var in env_vars:
+            run_cmd.extend(["-e", var])
+        run_cmd.extend(["-v", f"{instance_opencode_dir}:/root/.opencode"])
+        if port:
+            run_cmd.extend(["-p", f"{port}:8000"])
+        run_cmd.extend([
+            "aimctl-opencode-cli",
+            "mini",
+            "--standalone",
+            "--session", session_id,
+            "--model", f"openai/{model_name}"
+        ])
+        run_cmd.extend(ctx.args)
+    else:
+        # For interactive mode, we use 'docker compose run' as before
+        run_cmd = [*args, "run", "--rm"]
+        for var in env_vars:
+            run_cmd.extend(["-e", var])
+        if not sys.stdin.isatty():
+            run_cmd.append("-T")
+        run_cmd.extend(["-v", f"{instance_opencode_dir}:/root/.opencode"])
+        if port:
+            run_cmd.extend(["-p", f"{port}:8000"])
+        run_cmd.extend([
             "--name", f"aimctl-opencode-{instance}",
             "opencode-cli",
             "mini",
             "--standalone",
             "--session", session_id,
             "--model", f"openai/{model_name}"
-        ]
-    )
-    run_cmd.extend(ctx.args)
+        ])
+        run_cmd.extend(ctx.args)
+
+    if detach:
+        log_info(f"Starting OpenCode instance '{instance}' in background (port {port if port else 'default'}).")
 
     proc = subprocess.run(run_cmd, env=env, check=False)
     sys.exit(proc.returncode)
+
+@opencode.command("list")
+def opencode_list() -> None:
+    """List all running OpenCode instances."""
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "--filter", "name=aimctl-opencode-", "--format", "{{.Names}}\t{{.Ports}}"],
+            capture_output=True, text=True, check=True
+        )
+        output = result.stdout.strip()
+        if not output:
+            click.echo("No running OpenCode instances found.")
+        else:
+            click.echo("NAME\t\tPORTS")
+            click.echo("-" * 40)
+            click.echo(output)
+    except Exception as e:
+        log_error(f"Failed to list instances: {e}")
+        click.echo("Error listing OpenCode instances.")
+
+@opencode.command("stop")
+@click.argument("instance")
+def opencode_stop(instance: str) -> None:
+    """Stop and remove a specific OpenCode instance."""
+    # If the user provides the full container name (starting with aimctl-opencode-),
+    # use it as is. Otherwise, prepend the prefix.
+    if instance.startswith("aimctl-opencode-"):
+        name = instance
+    else:
+        name = f"aimctl-opencode-{instance}"
+
+    try:
+        subprocess.run(["docker", "rm", "-f", name], check=True)
+        log_info(f"Stopped and removed OpenCode instance '{instance}'.")
+        click.echo(f"Instance '{instance}' stopped and removed.")
+    except subprocess.CalledProcessError:
+        log_error(f"Could not stop instance '{instance}': container {name} not found.")
+        click.echo(f"Error: Instance '{instance}' not found or not running.")
 
 
 if __name__ == "__main__":
