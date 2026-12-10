@@ -88,10 +88,15 @@ src/aimctl/
 
 ## 4. Implementation Steps
 
-1. **Create `cli_base.py`**
+1. **Create `cli_base.py**
    * Move `ensure_config_files`, `resolve_endpoint_base_url`, `log_info`,
      `log_error`, and any other shared helpers.
    * Keep the top‑level `@click.group()` declaration – call it `cli_root`.
+   * **Important:** `cli_base.py` must **not** import any of the sub‑modules
+     (`cli_opencode.py`, `cli_litellm.py`). This prevents circular imports where
+     the sub‑module imports helpers from `cli_base` while `cli_base` simultaneously
+     imports the sub‑module. Restrict imports here to the standard library, pydantic
+     models, and other core project modules only.
 2. **Create `cli_opencode.py`**
    * Copy the `opencode` group definition and all its commands from the original
      file.
@@ -125,6 +130,43 @@ src/aimctl/
      branch `v4-split`.
 10. **Open a Pull Request**
     * Target `main` from `v4-split` and request review.
+
+## 9. Checklist (for developers staying on track)
+
+Use the checkboxes below while working on the split.  Check a box when the
+corresponding task is completed.  If you get stuck, the checklist makes it
+easy to see exactly which step needs attention.
+
+### Core refactor tasks
+- [ ] **Create `cli_core.py`** (or keep the existing `cli_base.py`) and move all
+  shared helpers (`ensure_config_files`, `resolve_endpoint_base_url`, logging
+  helpers, constants, etc.).  Verify *no* import of `cli_opencode.py` or
+  `cli_litellm.py` exists in this file.
+- [ ] **Create `cli_opencode.py`** and migrate the entire `opencode` command group
+  (including sub‑commands) into it.  Update imports to use the helpers from
+  `cli_core.py`.
+- [ ] **Create `cli_litellm.py`** and migrate the `litellm` command group and all
+  its sub‑commands.  Keep the `AIMCTL_LITELLM_TEST_URL` environment‑override
+  logic.
+- [ ] **Update `cli.py`** to be a thin orchestration layer that imports the root
+  group (or defines it locally) and registers `opencode` and `litellm`.
+- [ ] **Update all internal imports** that previously pointed to
+  `aimctl.cli` for helper functions.  They should now import from
+  `aimctl.cli_core` (or `cli_base`).
+
+### Verification & cleanup
+- [ ] **Run the full test suite** (`pytest -q`) and confirm *all* tests pass.
+- [ ] **Run MyPy** (`mypy src/aimctl`) and fix any missing‑import or type
+  errors introduced by the split.
+- [ ] **Run ruff** (`ruff src/aimctl`) and address any style warnings.
+- [ ] **Update documentation** (README, any developer docs) to reflect the new
+  module layout.
+
+### Finalisation
+- [ ] **Commit the changes** with a clear message (e.g., "Split CLI into modular
+  files").
+- [ ] **Push the branch** and open a Pull Request targeting `main`.
+
 
 ## 5. Testing Strategy
 
