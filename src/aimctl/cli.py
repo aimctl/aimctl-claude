@@ -1312,6 +1312,37 @@ def opencode() -> None:
     """Launch isolated OpenCode CLI instances against the shared LiteLLM gateway."""
 
 
+def write_opencode_config(config_dir, model_name, api_key):
+    """Write a V2 compatible opencode.json configuration file."""
+    import json
+    config = {
+        "$schema": "https://opencode.ai/config.json",
+        "model": f"litellm/{model_name}",
+        "providers": {
+            "litellm": {
+                "name": "LiteLLM",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {
+                    "baseURL": "http://host.docker.internal:4040/v1",
+                    "apiKey": api_key,
+                },
+                "models": {
+                    model_name: {
+                        "modelID": model_name,
+                        "capabilities": {
+                            "tools": True,
+                            "input": ["text"],
+                            "output": ["text"],
+                        }
+                    }
+                },
+            }
+        },
+    }
+    config_file = config_dir / "opencode.json"
+    config_file.write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+
 @opencode.command(
     "start",
     context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
@@ -1378,10 +1409,13 @@ def opencode_start(
     master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
     api_key = master_key
 
+    # Create the V2 compatible config file in the instance directory
+    write_opencode_config(instance_opencode_dir, model_name, api_key)
+
     # Environment variables for the container
     # We use host.docker.internal:4040 to match the host's access to the gateway
     env_vars = [
-        f"LLM_MODEL={model_name}",
+        f"LLM_MODEL=litellm/{model_name}",
         f"INSTANCE_WORKDIR={resolved_workdir}",
         f"INSTANCE_OPENCODE_DIR={instance_opencode_dir}",
         f"OPENAI_API_KEY={api_key}",
@@ -1392,7 +1426,7 @@ def opencode_start(
         # OpenCode specific variables
         f"OPENCODE_API_KEY={api_key}",
         "OPENCODE_API_BASE=http://host.docker.internal:4040/v1",
-        f"OPENCODE_MODEL=openai/{model_name}",
+        f"OPENCODE_MODEL=litellm/{model_name}",
     ]
 
     # Remove existing container with the same name to avoid conflicts
@@ -1417,7 +1451,7 @@ def opencode_start(
             "mini",
             "--standalone",
             "--session", session_id,
-            "--model", f"openai/{model_name}"
+            "--model", f"litellm/{model_name}"
         ])
         run_cmd.extend(ctx.args)
 
@@ -1441,7 +1475,7 @@ def opencode_start(
             "mini",
             "--standalone",
             "--session", session_id,
-            "--model", f"openai/{model_name}"
+            "--model", f"litellm/{model_name}"
         ])
         run_cmd.extend(ctx.args)
 
