@@ -24,3 +24,15 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = "test_*.py"
+
+[tool.mypy]
+# The project does not ship type stubs for ``pytest``. The test suite uses only a
+# small subset of the pytest API (e.g., ``pytest.mark.skipif``). To keep type
+# checking strict for the rest of the code while avoiding spurious ``import
+# not found`` errors, we tell MyPy to ignore missing imports for any module under
+# ``pytest``.
+ignore_missing_imports = false
+
+[[tool.mypy.overrides]]
+module = "pytest.*"
+ignore_missing_imports = true
