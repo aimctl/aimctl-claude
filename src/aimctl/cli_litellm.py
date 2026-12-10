@@ -171,9 +171,48 @@ def litellm_start() -> None:
 
     use_docker_ollama = needs_docker_ollama(settings)
     args, env = compose_base_args(settings, include_docker_ollama=use_docker_ollama)
-    args.extend(["up", "-d", "--build", "litellm"])
+    # Bring up the required services. If an Ollama container is required we start it
+    # alongside LiteLLM so that the model‑pull step can interact with a running
+    # service. Otherwise we only start the LiteLLM service.
+    services = ["litellm"]
+    if use_docker_ollama:
+        # ``ollama`` is defined in the ``docker-ollama`` profile.
+        services.insert(0, "ollama")
+    args.extend(["up", "-d", "--build"] + services)
 
+    # Docker Compose (the plugin invoked by the Docker client) does not inherit
+    # arbitrary environment variables from the parent process on macOS. To make the
+    # required variables visible to Compose we write a temporary ``.env``
+    # file next to the project's ``docker-compose.yml`` and ask Compose to read it
+    # via ``--env-file``. This mirrors the behaviour of a user‑provided ``.env``
+    # file but is managed automatically by the CLI.
+    from pathlib import Path as _Path
+    _project_root = _Path(__file__).resolve().parents[2]
+    # Use a standard ``.env`` file recognized by Docker Compose. This file is
+    # temporary and will be removed after the command completes.
+    _env_file = _project_root / ".env"
+    _env_file.write_text(
+        f"OLLAMA_MODELS_PATH={env['OLLAMA_MODELS_PATH']}\n"
+        f"LITELLM_CONFIG_PATH={env['LITELLM_CONFIG_PATH']}\n",
+        encoding="utf-8",
+    )
+    # Insert ``--env-file <path>`` right after the ``docker compose`` words.
+    args = args[:2] + ["--env-file", str(_env_file)] + args[2:]
+
+    # Run the compose command. We keep ``env`` for completeness but the crucial
+    # variables are now supplied via the env‑file.
     proc = subprocess.run(args, env=env, check=False)
+
+    # Clean up the temporary env file – it contains only the paths needed for the
+    # current command and does not contain secrets.
+    # NOTE: During debugging we may want to inspect the file, so we only delete it
+    # if it still exists after the compose command has completed.
+    try:
+        _env_file.unlink(missing_ok=True)
+    except Exception:
+        # If deletion fails (e.g., due to permissions), we ignore it to avoid masking
+        # the original error.
+        pass
     if proc.returncode != 0:
         raise click.ClickException("Failed to start LiteLLM via docker compose.")
 
@@ -231,7 +270,27 @@ def litellm_stop() -> None:
     settings, _ = ensure_config_files()
     args, env = compose_base_args(settings, include_docker_ollama=True)
     args.append("down")
+    # As with ``litellm start``, the Docker Compose plugin may ignore arbitrary
+    # environment variables. We therefore write a temporary ``.env`` file
+    # with the required values and pass it via ``--env-file``.
+    from pathlib import Path as _Path
+    _project_root = _Path(__file__).resolve().parents[2]
+    # Write a temporary ``.env`` file so Docker Compose sees the required
+    # environment variables. This mirrors a user‑provided ``.env`` file but is
+    # automatically cleaned up after the command runs.
+    _env_file = _project_root / ".env"
+    _env_file.write_text(
+        f"OLLAMA_MODELS_PATH={env.get('OLLAMA_MODELS_PATH', '')}\n"
+        f"LITELLM_CONFIG_PATH={env.get('LITELLM_CONFIG_PATH', '')}\n",
+        encoding="utf-8",
+    )
+    args = args[:2] + ["--env-file", str(_env_file)] + args[2:]
     subprocess.run(args, env=env, check=False)
+    # Clean up the temporary file.
+    try:
+        _env_file.unlink()
+    except FileNotFoundError:
+        pass
     close_ssh_tunnels()
     log_info("Stopped LiteLLM stack and cleaned up SSH tunnels.")
 

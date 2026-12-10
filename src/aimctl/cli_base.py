@@ -439,17 +439,53 @@ def wait_for_litellm(url: str, timeout_sec: int = 60) -> None:
 
 
 def verify_upstream_models(settings: Settings, keys: dict) -> None:
+    """Verify that all configured remote models are reachable.
+
+    The original implementation probed each model entry individually. This caused
+    duplicate error messages when multiple models shared an endpoint (e.g. four
+    models pointing at ``host-ollama`` produced four identical "Could not reach"
+    lines). It also used ``resolve_endpoint_base_url`` which returns
+    ``host.docker.internal`` for host endpoints – correct when running inside a
+    container but incorrect when the verification runs on the host machine. The
+    function now groups model entries per endpoint, probes each endpoint only
+    once, and uses ``127.0.0.1`` for host‑based endpoints when checking from the
+    CLI. Errors now surface the actual exception details to aid debugging.
+    """
+
     log_info("Verifying upstream model availability...")
     endpoints = settings.endpoints
+
+    # Group model IDs by endpoint name for deduplication.
+    models_by_endpoint: dict[str, list[str]] = {}
     for entry in settings.models:
         ep_name = entry.endpoint
-        model_id = entry.model
         if ep_name not in endpoints:
+            # Skip unknown endpoints – they will be reported elsewhere.
             continue
         ep = endpoints[ep_name]
+        # Skip Docker-local endpoints – they are handled by Docker compose.
         if ep.location == "docker":
             continue
-        base_url = resolve_endpoint_base_url(ep)
+        models_by_endpoint.setdefault(ep_name, []).append(entry.model)
+
+    for ep_name, model_ids in models_by_endpoint.items():
+        ep = endpoints[ep_name]
+        # Determine the appropriate base URL for host‑side probing.
+        if ep.location == "host":
+            # Use localhost when probing from the host machine.
+            port = ep.port or (11434 if ep.type == "ollama" else 8000)
+            base_url = f"http://127.0.0.1:{port}"
+        elif ep.location == "remote" and ep.ssh_host:
+            # For SSH‑tunneled remote endpoints we also reach the local forward.
+            local_port = ep.local_port
+            if local_port is None:
+                log_error(f"Endpoint '{ep_name}' missing local_port for SSH tunnel.")
+                continue
+            base_url = f"http://127.0.0.1:{local_port}"
+        else:
+            # For other remote endpoints (direct API) we can use the original URL.
+            base_url = resolve_endpoint_base_url(ep)
+
         probe_url = f"{base_url}/api/tags" if ep.type == "ollama" else f"{base_url}/models"
         try:
             api_key = resolve_key(keys, ep.key_ref)
@@ -458,15 +494,22 @@ def verify_upstream_models(settings: Settings, keys: dict) -> None:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 if ep.type == "ollama":
-                    models = [m.get("name", "") for m in body.get("models", [])]
+                    available = [m.get("name", "") for m in body.get("models", [])]
                 else:
-                    models = [m.get("id", "") for m in body.get("data", [])]
-                if not any(model_id in m for m in models):
-                    log_warn(f"Model '{model_id}' not found on endpoint '{ep_name}' ({base_url}).")
-                    log_info(f"Available models on this server: {models}")
-                    log_info("Try updating your settings.yaml to use one of the names above.")
-        except Exception:
-            log_error(f"Could not reach endpoint '{ep_name}' at {base_url}: Unauthorized or Connection Error")
+                    available = [m.get("id", "") for m in body.get("data", [])]
+                # Check each model ID for this endpoint.
+                for model_id in model_ids:
+                    if not any(model_id in name for name in available):
+                        log_warn(
+                            f"Model '{model_id}' not found on endpoint '{ep_name}' ({base_url})."
+                        )
+                        log_info(f"Available models on this server: {available}")
+                        log_info("Try updating your settings.yaml to use one of the names above.")
+        except Exception as exc:
+            # Surface the real exception for easier debugging.
+            log_error(
+                f"Could not reach endpoint '{ep_name}' at {base_url}: {type(exc).__name__}: {exc}"
+            )
 
 
 def load_env_file(path: Path) -> dict[str, str]:
