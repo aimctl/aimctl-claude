@@ -723,6 +723,35 @@ def litellm() -> None:
     """Manage the shared LiteLLM gateway and SSH tunnels."""
 
 
+@litellm.command("export")
+@click.argument("target")
+@click.argument("model_alias")
+def litellm_export(target: str, model_alias: str) -> None:
+    """Export LiteLLM gateway configuration for a specific model and target."""
+    settings, keys = ensure_config_files()
+
+    # Verify model exists
+    if not any(m.name == model_alias for m in settings.models):
+        click.echo(f"Error: Model alias '{model_alias}' not found in configuration.", err=True)
+        raise click.ClickException(f"Model alias '{model_alias}' not found.")
+
+    master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
+
+    if target == "opencode":
+        # OpenCode typically uses these env vars or a config file
+        # We provide it as a .env style export for convenience
+        click.echo(f"# OpenCode Configuration for {model_alias}")
+        click.echo("OPENCODE_API_BASE=http://localhost:4040/v1")
+        click.echo(f"OPENCODE_API_KEY={master_key}")
+        click.echo(f"OPENCODE_MODEL=openai/{model_alias}")
+        click.echo("\n# To use this in your shell:")
+        click.echo(f"export OPENCODE_API_BASE=http://localhost:4040/v1 OPENCODE_API_KEY={master_key} OPENCODE_MODEL=openai/{model_alias}")
+    else:
+        click.echo(f"Unsupported export target '{target}'. Currently only 'opencode' is supported.", err=True)
+        raise click.ClickException(f"Unsupported target '{target}'.")
+
+    click.echo("\n")
+
 @litellm.command("test")
 def litellm_test() -> None:
     """Test connectivity to each configured model via the LiteLLM gateway."""
