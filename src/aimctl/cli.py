@@ -2,12 +2,15 @@
 
 import sys
 import subprocess
+import os
 from pathlib import Path
 
 import click
 import questionary
 import yaml
 from typing import Any
+import re
+import unicodedata
 
 # Import shared utilities and constants from the base module explicitly to avoid
 # namespace pollution and to satisfy static analysis tools.
@@ -76,6 +79,46 @@ def ensure_config_files() -> tuple[Settings, dict[str, Any]]:
     _cli_base.SETTINGS_PATH = SETTINGS_PATH
     _cli_base.KEYS_PATH = KEYS_PATH
     return _cli_base.ensure_config_files()
+
+# ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
+
+def _sanitize_instance_name(name: str) -> str:
+    """Sanitize a user‑provided instance name for Docker container usage.
+
+    Docker container names must match the regular expression ``^[a-zA-Z0-9][a-zA-Z0-9_.-]*$``.
+    Users frequently copy‑paste names that contain Unicode look‑alikes (e.g. a non‑breaking hyphen ``\u2011``
+    or an en‑dash ``\u2013``) which Docker rejects.  This helper normalises the Unicode string,
+    replaces any character outside the allowed set with a hyphen ``-``, and then validates the result.
+
+    If the resulting name still does not satisfy Docker's constraints a ``click.ClickException`` with a clear
+    message is raised.
+    """
+    # Normalise Unicode to a decomposed form. ``unicodedata.normalize('NFKD', ...)``
+    # separates characters from their diacritics and converts compatibility
+    # characters (such as the non‑breaking hyphen) into their closest ASCII
+    # equivalents where possible.
+    normalized = unicodedata.normalize("NFKD", name)
+    # Replace any character not in the allowed set with a hyphen. This also
+    # handles Unicode hyphens or dashes (`\u2010`‑`\u2014`, etc.) because they are
+    # not matched by the allowed ASCII ``-`` and will therefore be replaced.
+    safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "-", normalized)
+    # Strip any trailing hyphens that may have been introduced by replacing
+    # whitespace or other disallowed characters at the end of the string.
+    # We deliberately keep leading hyphens so that an input like "-invalid"
+    # fails validation and yields a clear ``ClickException``.
+    safe_name = safe_name.rstrip("-")
+    # Ensure the first character is alphanumeric (Docker requires this).
+    if not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$", safe_name):
+        raise click.ClickException(
+            f"Invalid instance name '{name}'. Docker container names may only contain letters, digits, '_' '.' or '-', "
+            "and must start with a letter or digit."
+        )
+    # If we performed any transformation, log a helpful message.
+    if name != safe_name:
+        log_info(f"Sanitized instance name '{name}' to '{safe_name}'.")
+    return safe_name
 
 
 @main.command("run")
@@ -218,11 +261,37 @@ def claude() -> None:
     type=click.Path(file_okay=False, path_type=Path),
     help="Host workspace directory",
 )
+@click.option(
+    "--native",
+    is_flag=True,
+    default=False,
+    help="Run Claude directly on the host (bypass Docker).",
+)
+@click.option(
+    "--docker",
+    "docker_flag",
+    is_flag=True,
+    default=False,
+    help="Run Claude using Docker (default).",
+)
 @click.pass_context
 def claude_start(
-    ctx: click.Context, instance: str, model_name: str | None, workdir: Path
+    ctx: click.Context,
+    instance: str,
+    model_name: str | None,
+    workdir: Path,
+    native: bool = False,
+    docker_flag: bool = False,
 ) -> None:
+    # Clean up the instance name to avoid Docker naming errors (e.g. Unicode hyphens)
+    instance = _sanitize_instance_name(instance)
     settings, keys = ensure_config_files()
+
+    # Mutual exclusivity check – user must choose at most one mode.
+    if native and docker_flag:
+        raise click.ClickException("Specify only one of --native or --docker.")
+
+    # If neither flag is given, default to Docker (docker_flag stays False).
 
     # Interactive Model Picker if model_name is omitted
     if not model_name:
@@ -239,35 +308,93 @@ def claude_start(
             raise click.ClickException("No model selected.")
 
     resolved_workdir = str(workdir.expanduser().resolve())
+
+    # Build the common environment variable list used by both Docker and native runs.
+    # These are the same variables that were previously injected into the Docker
+    # container via ``-e`` flags.
+    settings, keys = ensure_config_files()
+    master_key = (
+        keys.get("AIMCTL_LITELLM_KEY")
+        or keys.get("LITELLM_MASTER_KEY")
+        or "sk-default-key"
+    )
+
+    env_vars = [
+        "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1",
+        "CLAUDE_CODE_TRUSTED_WORKSPACE=1",
+        f"LLM_MODEL={model_name}",
+        f"ANTHROPIC_API_KEY={master_key}",
+        f"ANTHROPIC_AUTH_TOKEN={master_key}",
+        f"ANTHROPIC_MODEL={model_name}",
+        f"ANTHROPIC_DEFAULT_OPUS_MODEL={model_name}",
+        f"ANTHROPIC_DEFAULT_SONNET_MODEL={model_name}",
+        f"ANTHROPIC_DEFAULT_HAIKU_MODEL={model_name}",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    ]
+
+    if native:
+        # -------------------------------------------------------------------
+        # Native execution: run the local ``claude`` binary directly.
+        # -------------------------------------------------------------------
+        # Ensure a config directory exists where Claude Code expects its
+        # generated ``config.json``.
+        native_config_dir = Path.home() / ".config" / "claude-code"
+        generate_claude_config(settings, keys, model_name, native_config_dir)
+
+        # Build an environment dictionary from the current process env and the
+        # calculated ``env_vars``.
+        native_env = os.environ.copy()
+        for var in env_vars:
+            k, v = var.split("=", 1)
+            native_env[k] = v
+
+        # Execute the binary. ``ctx.args`` contains any extra arguments the user
+        # passed after ``instance`` (e.g., ``-- <extra>``). Preserve them.
+        cmd = ["claude"] + ctx.args
+        proc = subprocess.run(cmd, env=native_env, check=False)
+        sys.exit(proc.returncode)
+
+    # -------------------------------------------------------------------
+    # Docker execution (original behaviour)
+    # -------------------------------------------------------------------
     instance_claude_dir = CONFIG_DIR / "claude" / instance
     instance_config_dir = CONFIG_DIR / "config" / instance
 
     instance_claude_dir.mkdir(parents=True, exist_ok=True)
     instance_config_dir.mkdir(parents=True, exist_ok=True)
 
-    # Pre-seed trust state to bypass the folder trust prompt
+    # Pre‑seed trust state to bypass the folder trust prompt
     preseed_claude_trust(instance_claude_dir)
 
-    # Inject automated config
+    # Inject automated config for the container
     generate_claude_config(settings, keys, model_name, instance_config_dir)
 
     args, env = compose_base_args(
         settings, include_docker_ollama=needs_docker_ollama(settings)
     )
+    # Ensure the host environment for Docker Compose has the appropriate
+    # variables for the host‑side volume mounts defined in ``docker-compose.yml``.
+    env["INSTANCE_WORKDIR"] = resolved_workdir
+    env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
     # Pass environment variables to the container
-    env_vars = [
-        "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1",
-        "CLAUDE_CODE_TRUSTED_WORKSPACE=1",
-        f"LLM_MODEL={model_name}",
+    env_vars.extend([
         f"INSTANCE_WORKDIR={resolved_workdir}",
         f"INSTANCE_CLAUDE_DIR={instance_claude_dir}",
-    ]
+    ])
 
     run_cmd = [*args, "run", "--rm"]
     for var in env_vars:
         run_cmd.extend(["-e", var])
-    if not sys.stdin.isatty():
-        run_cmd.append("-T")
+    # The original implementation added "-T" (disable TTY) when the host stdin
+    # was not a TTY. This caused the ``claude`` binary (which expects an
+    # interactive terminal or input from stdin) to error out with:
+    # "Input must be provided either through stdin or as a prompt argument when using --print".
+    # Removing the ``-T`` flag lets Docker allocate a pseudo‑TTY by default,
+    # allowing the interactive Claude CLI to run correctly even when the
+    # surrounding process is non‑interactive (e.g., when invoked from a CI job
+    # or the test harness).
+    # If the user explicitly wants to disable TTY allocation they can pass the
+    # ``--no-tty`` flag in the future – but for now we keep the default behaviour.
 
     # Volume mounts:
     # 1. Instance state (mounted to Claude's state directory)
@@ -286,7 +413,12 @@ def claude_start(
     )
     run_cmd.extend(ctx.args)
 
-    proc = subprocess.run(run_cmd, env=env, check=False)
+    # Run the Docker Compose command from the repository root where the
+    # ``docker-compose.yml`` (or ``docker-compose.yaml``) file resides. This
+    # enables ``aimctl claude start`` to be invoked from any working directory
+    # (e.g., a temporary junk folder) without Docker complaining about a missing
+    # configuration file.
+    proc = subprocess.run(run_cmd, env=env, cwd=str(_repo_root()), check=False)
     sys.exit(proc.returncode)
 
 
@@ -325,6 +457,10 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
     args, env = compose_base_args(
         settings, include_docker_ollama=needs_docker_ollama(settings)
     )
+    # As with ``claude start``, ensure Docker Compose receives the correct host‑side
+    # environment variables for the volume mount of the workspace.
+    env["INSTANCE_WORKDIR"] = resolved_workdir
+    env["INSTANCE_CLAUDE_DIR"] = str(instance_claude_dir)
     # Pass environment variables to the container
     env_vars = [
         "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1",
@@ -333,6 +469,18 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
         f"INSTANCE_WORKDIR={resolved_workdir}",
         f"INSTANCE_CLAUDE_DIR={instance_claude_dir}",
     ]
+    # Mirror the working environment configuration
+    settings, keys = ensure_config_files()
+    master_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
+
+    # These specific names are used by Claude Code for auth and model routing
+    env_vars.append(f"ANTHROPIC_API_KEY={master_key}")
+    env_vars.append(f"ANTHROPIC_AUTH_TOKEN={master_key}")
+    env_vars.append(f"ANTHROPIC_MODEL={model_name}")
+    env_vars.append(f"ANTHROPIC_DEFAULT_OPUS_MODEL={model_name}")
+    env_vars.append(f"ANTHROPIC_DEFAULT_SONNET_MODEL={model_name}")
+    env_vars.append(f"ANTHROPIC_DEFAULT_HAIKU_MODEL={model_name}")
+    env_vars.append("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 
     run_cmd = [
         *args,
@@ -360,6 +508,7 @@ def claude_run(prompt: str, model_name: str, workdir: Path) -> None:
 @click.argument("instance")
 def claude_stop(instance: str) -> None:
     """Stop and remove a specific Claude instance container."""
+    instance = _sanitize_instance_name(instance)
     settings, _ = ensure_config_files()
     args, env = compose_base_args(settings)
     cmd = [*args, "rm", "-f", "-s", f"aimctl-claude-{instance}"]
@@ -374,6 +523,8 @@ def claude_stop(instance: str) -> None:
 @click.argument("instance")
 def claude_delete(instance: str) -> None:
     """Delete the state directory for a specific Claude instance."""
+    # Sanitize the instance name (same rules as start/stop) to avoid path traversal
+    instance = _sanitize_instance_name(instance)
     # We delete both the state and config directories
     claude_dir = CONFIG_DIR / "claude" / instance
     config_dir = CONFIG_DIR / "config" / instance

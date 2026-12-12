@@ -353,7 +353,15 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
     generated = {
         "model_list": model_list,
         "general_settings": {"master_key": master_key, "disable_env_credential_login": False},
-        "litellm_settings": {"drop_params": True, "cache": False},
+        # Additional Litellm settings can be added here. The following flag enables
+        # the use‑of the chat‑completion endpoint URL for Anthropic messages, which is
+        # required by some Anthropic‑based models when they are served through the LiteLLM
+        # gateway. Existing settings are preserved.
+        "litellm_settings": {
+            "drop_params": True,
+            "cache": False,
+            "use_chat_completions_url_for_anthropic_messages": True,
+        },
     }
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     GENERATED_LITELLM_PATH.write_text(yaml.safe_dump(generated, sort_keys=False), encoding="utf-8")
@@ -405,10 +413,12 @@ def generate_claude_config(settings: Settings, keys: dict, model_name: str, conf
     ep = settings.endpoints.get(model_entry.endpoint)
     if not ep:
         raise click.ClickException(f"Endpoint '{model_entry.endpoint}' not found for model '{model_name}'.")
-    api_key = resolve_key(keys, ep.key_ref) or "sk-placeholder"
+    # Use the LiteLLM master key for gateway authentication, as Claude talks to the proxy, not the provider.
+    api_key = keys.get("AIMCTL_LITELLM_KEY") or keys.get("LITELLM_MASTER_KEY") or "sk-default-key"
     config = {
         "env": {
             "ANTHROPIC_BASE_URL": "http://litellm:4000",
+            "ANTHROPIC_API_KEY": api_key,
             "ANTHROPIC_AUTH_TOKEN": api_key,
             "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
             "CLAUDE_CODE_TRUSTED_WORKSPACE": "1",

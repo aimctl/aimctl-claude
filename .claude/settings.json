@@ -1,0 +1,13 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:4040",
+    "ANTHROPIC_AUTH_TOKEN": "ollama",
+    "ANTHROPIC_API_KEY": "",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "32768",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "jetstream-gemma4",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "jetstream-gemma4",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "jetstream-gemma4"
+  },
+  "model": "jetstream-gemma4"
+}

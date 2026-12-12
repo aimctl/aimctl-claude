@@ -69,11 +69,12 @@ pipx-deploy:
 	# Ensure interpreter path is resolved (in case uv environment changed)
 	$(eval PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo /usr/local/bin/python$(PYTHON_VERSION)))
 	pipx install --python "$(PYTHON_INTERPRETER)" .
-
 pipx-reinstall:
 	@echo "Reinstalling aimctl-claude via pipx using Python $(PYTHON_VERSION)..."
 	$(eval PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo /usr/local/bin/python$(PYTHON_VERSION)))
-	# Reinstall the CLI using pipx (force reinstall from the current directory).
+	# Uninstall the existing pipx installation (if any). The --quiet flag suppresses error output when the package is not installed.
+	-pipx uninstall aimctl-claude --quiet || true
+	# Reinstall the CLI using pipx with the resolved interpreter. The --force flag ensures a fresh install.
 	pipx install --force --python "$(PYTHON_INTERPRETER)" .
 
 check:

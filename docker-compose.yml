@@ -47,7 +47,6 @@ services:
       dockerfile: Dockerfile.llm-cli
     environment:
       - ANTHROPIC_BASE_URL=http://litellm:4000
-      - ANTHROPIC_AUTH_TOKEN=sk-aimctl-local-proxy
       - ANTHROPIC_MODEL=${LLM_MODEL:-default}
       - CLAUDE_CODE_SUBAGENT_MODEL=${LLM_MODEL:-default}
       - ANTHROPIC_DEFAULT_HAIKU_MODEL=${LLM_MODEL:-default}
@@ -70,7 +69,6 @@ services:
     environment:
       - OPENAI_BASE_URL=http://litellm:4000
       - OPENAI_API_BASE=http://litellm:4000
-      - OPENAI_API_KEY=sk-aimctl-local-proxy
     volumes:
       - ${INSTANCE_WORKDIR:-.}:/workspace
       - ${INSTANCE_OPENCODE_DIR:-/tmp/aimctl-opencode}:/root/.opencode

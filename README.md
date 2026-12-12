@@ -3,6 +3,12 @@
 **aimctl-claude** is an orchestrator for running multiple, isolated **Claude Code** (`llm-cli`) instances against self-hosted **Ollama** and **vLLM** backends.
 
 It uses a single-gateway architecture with **LiteLLM** to route multiple Claude sessions to different local or remote models without requiring a commercial Anthropic account.
+## Prerequisites
+
+- Docker >= 20.10 & Docker Compose (v2)
+- Python >= 3.15.3 (the project now pins this version in `pyproject.toml`). The exact version is also recorded in the repository root as a `.python-version` file so tools like **uv**, **pyenv**, or **asdf** can pick it automatically for local development.
+- [uv](https://github.com/astral-sh/uv) (recommended package manager)
+- `make` (for development wrappers)
 
 ## Key Features
 
@@ -10,22 +16,48 @@ It uses a single-gateway architecture with **LiteLLM** to route multiple Claude 
 *   **Isolated Sessions**: Start multiple `claude` instances, each with its own state directory and target model.
 *   **SSH Tunneling**: Integration with `~/.ssh/config` to access remote GPU servers.
 *   **Automated Setup**: Automatic pulling of required Ollama models during startup.
-*   **Strict Validation**: Pydantic-powered configuration validation for `settings.yaml`.
+## Installation
+### Development setup (direnv)
 
-## Prerequisites
+- Ensure `uv` and `direnv` are installed on your system.
+- From the repository root, run:
+  ```bash
+  make uv-venv        # creates a .venv with the pinned Python version
+  make direnv        # generates a .envrc that automatically activates .venv when cd-ing
+  make install       # installs the package in editable mode inside the virtual env
+  ```
+  You can also run `make setup` which combines the above steps and also installs pre‑commit hooks.
 
-- Docker >= 20.10 & Docker Compose (v2)
-- Python >= 3.15.3 (the project now pins this version in `pyproject.toml`).
-   The exact version is also recorded in the repository root as a
-   `.python-version` file so tools like **uv**, **pyenv**, or **asdf** can pick it
-   automatically for local development.
-- [uv](https://github.com/astral-sh/uv) (recommended package manager)
-- `make` (for development wrappers)
+### Global deployment (pipx)
 
+- (Optional) Install the exact Python version via `make install-py` (if using `uv`).
+- Deploy the CLI globally:
+  ```bash
+  make pipx-deploy
+  ```
+  Pipx will create an isolated environment using the same Python 3.15.3 interpreter.
+- To upgrade or reinstall after a new release:
+  ```bash
+  make pipx-reinstall
+  ```
+
+These Makefile targets let you manage both a local development workflow (with direnv) and a clean system‑wide installation via pipx.
+
+### Optional local installer
+
+The repository also provides a lightweight installer that places a wrapper script at
+`~/AIMCTL/aimctl`. This allows you to source a tiny environment file and invoke
+`aimctl` from any working directory without needing to be in the project root.
+
+```bash
+make install-local   # or: bash ./install_local.sh
+source ~/.config/aimctl/aimctl_env.sh   # add to your shell init file for persistence
+```
+
+After sourcing, the `aimctl` command will be available globally.
 ## Quickstart
 
-**Installation**: Follow the detailed **Installation** section below for a
-development setup (direnv) or a global installation via pipx.
+Once you have installed the CLI (see the **Installation** section above), continue with the Quickstart steps.
 
 ```bash
 git clone https://github.com/aimctl/aimctl-claude.git
@@ -87,51 +119,6 @@ aim claude start a --workdir ~/project-a
 # Explicit: Use a specific model alias
 aim claude start b --model remote-qwen --workdir ~/project-b
 ```
-
-```bash
-aim claude run "Explain this codebase" --model local-llama
-```
-
-## Installation
-
-### Development setup (direnv)
-
-- Ensure `uv` and `direnv` are installed on your system.
-- From the repository root, run:
-  ```bash
-  make uv-venv        # creates a .venv with the pinned Python version
-  make direnv        # generates a .envrc that automatically activates .venv when cd-ing
-  make install       # installs the package in editable mode inside the virtual env
-  ```
-  You can also run `make setup` which combines the above steps and also installs pre‑commit hooks.
-
-### Global deployment (pipx)
-
-- (Optional) Install the exact Python version via `make install-py` (if using `uv`).
-- Deploy the CLI globally:
-  ```bash
-  make pipx-deploy
-  ```
-  Pipx will create an isolated environment using the same Python 3.15.3 interpreter.
-- To upgrade or reinstall after a new release:
-  ```bash
-  make pipx-reinstall
-  ```
-
-These Makefile targets let you manage both a local development workflow (with direnv) and a clean system‑wide installation via pipx.
-
-### Optional local installer
-
-The repository also provides a lightweight installer that places a wrapper script at
-`~/AIMCTL/aimctl`. This allows you to source a tiny environment file and invoke
-`aimctl` from any working directory without needing to be in the project root.
-
-```bash
-make install-local   # or: bash ./install_local.sh
-source ~/.config/aimctl/aimctl_env.sh   # add to your shell init file for persistence
-```
-
-After sourcing, the `aimctl` command will be available globally.
 
 ## CLI Reference
 
