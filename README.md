@@ -15,21 +15,24 @@ It uses a single-gateway architecture with **LiteLLM** to route multiple Claude 
 ## Prerequisites
 
 - Docker >= 20.10 & Docker Compose (v2)
-- Python >= 3.11
+- Python >= 3.15.3 (the project now pins this version in `pyproject.toml`).
+   The exact version is also recorded in the repository root as a
+   `.python-version` file so tools like **uv**, **pyenv**, or **asdf** can pick it
+   automatically for local development.
 - [uv](https://github.com/astral-sh/uv) (recommended package manager)
 - `make` (for development wrappers)
 
 ## Quickstart
 
-### 1. Installation
+**Installation**: Follow the detailed **Installation** section below for a
+development setup (direnv) or a global installation via pipx.
+
 ```bash
 git clone https://github.com/aimctl/aimctl-claude.git
 cd aimctl-claude
-make setup
-make install
 ```
 
-### 2. Configuration
+### 1. Configuration
 Set up your configuration using the interactive wizard:
 ```bash
 aim config init
@@ -67,14 +70,14 @@ If an endpoint requires a key (like `jetstream-api` above), add it to `~/.config
 jetstream-key: "your-api-key-here"
 ```
 
-### 3. Launching the Stack
+### 2. Launching the Stack
 Start the shared LiteLLM gateway and open necessary SSH tunnels:
 ```bash
 aim litellm start
 ```
 *This command automatically renders the runtime config, opens tunnels, and pulls required Docker-Ollama models.*
 
-### 4. Starting Claude Instances
+### 3. Starting Claude Instances
 Launch sessions using the model aliases defined in your settings:
 
 ```bash
@@ -83,10 +86,52 @@ aim claude start a --workdir ~/project-a
 
 # Explicit: Use a specific model alias
 aim claude start b --model remote-qwen --workdir ~/project-b
+```
 
-# One-shot: Run a prompt and exit
+```bash
 aim claude run "Explain this codebase" --model local-llama
 ```
+
+## Installation
+
+### Development setup (direnv)
+
+- Ensure `uv` and `direnv` are installed on your system.
+- From the repository root, run:
+  ```bash
+  make uv-venv        # creates a .venv with the pinned Python version
+  make direnv        # generates a .envrc that automatically activates .venv when cd-ing
+  make install       # installs the package in editable mode inside the virtual env
+  ```
+  You can also run `make setup` which combines the above steps and also installs pre‑commit hooks.
+
+### Global deployment (pipx)
+
+- (Optional) Install the exact Python version via `make install-py` (if using `uv`).
+- Deploy the CLI globally:
+  ```bash
+  make pipx-deploy
+  ```
+  Pipx will create an isolated environment using the same Python 3.15.3 interpreter.
+- To upgrade or reinstall after a new release:
+  ```bash
+  make pipx-reinstall
+  ```
+
+These Makefile targets let you manage both a local development workflow (with direnv) and a clean system‑wide installation via pipx.
+
+### Optional local installer
+
+The repository also provides a lightweight installer that places a wrapper script at
+`~/AIMCTL/aimctl`. This allows you to source a tiny environment file and invoke
+`aimctl` from any working directory without needing to be in the project root.
+
+```bash
+make install-local   # or: bash ./install_local.sh
+source ~/.config/aimctl/aimctl_env.sh   # add to your shell init file for persistence
+```
+
+After sourcing, the `aimctl` command will be available globally.
 
 ## CLI Reference
 
@@ -137,9 +182,10 @@ aim claude run "Explain this codebase" --model local-llama
 
 ## Development
 
-- **Pre-commit**: Run `make precommit` to lint and format the codebase.
+- **Pre‑commit**: Run `make precommit` to lint and format the codebase.
 - **Installation**: Use `pip install -e .` or `make install` for editable mode.
 - **Testing**: Run the test suite with `PYTHONPATH=. pytest tests/`.
+- **Clean**: Run `make clean` to delete the virtual environment, build artefacts, and caches. This is handy when you want a fresh start before re‑creating the environment with `make uv-venv` or `make setup`.
 
 ## License
 MIT
