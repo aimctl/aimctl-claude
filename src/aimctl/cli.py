@@ -6,7 +6,30 @@ import os
 from pathlib import Path
 
 import click
-import questionary
+# ``questionary`` provides interactive prompts for the CLI. It is an optional
+# dependency for non‑interactive use (e.g., during automated tests). If the
+# library is not available we provide a minimal stub that raises a clear error
+# when any of its functions are called. This allows the module to be imported
+# without the extra package, while still surfacing a helpful message if an
+# interactive prompt is attempted.
+try:
+    import questionary  # type: ignore
+except ModuleNotFoundError:  # pragma: no cover
+    class _QuestionaryStub:
+        @staticmethod
+        def _unavailable(*_args, **_kwargs):
+            raise RuntimeError(
+                "The 'questionary' package is required for interactive prompts. "
+                "Install it via 'pip install questionary' or run the CLI in "
+                "non‑interactive mode."
+            )
+
+        # Provide the subset of API used in this module.
+        text = _unavailable
+        select = _unavailable
+        confirm = _unavailable
+
+    questionary = _QuestionaryStub()
 import yaml
 from typing import Any
 import re
@@ -261,18 +284,15 @@ def claude() -> None:
     type=click.Path(file_okay=False, path_type=Path),
     help="Host workspace directory",
 )
-@click.option(
-    "--native",
-    is_flag=True,
-    default=False,
-    help="Run Claude directly on the host (bypass Docker).",
-)
+# NOTE: The default execution mode is now **native** (the `claude` binary runs on the
+# host machine). Users can explicitly request Docker with the `--docker` flag.
+# The historic `--native` flag has been removed to avoid confusion.
 @click.option(
     "--docker",
     "docker_flag",
     is_flag=True,
     default=False,
-    help="Run Claude using Docker (default).",
+    help="Run Claude using Docker (default is native execution).",
 )
 @click.pass_context
 def claude_start(
@@ -280,18 +300,15 @@ def claude_start(
     instance: str,
     model_name: str | None,
     workdir: Path,
-    native: bool = False,
     docker_flag: bool = False,
 ) -> None:
     # Clean up the instance name to avoid Docker naming errors (e.g. Unicode hyphens)
     instance = _sanitize_instance_name(instance)
     settings, keys = ensure_config_files()
 
-    # Mutual exclusivity check – user must choose at most one mode.
-    if native and docker_flag:
-        raise click.ClickException("Specify only one of --native or --docker.")
-
-    # If neither flag is given, default to Docker (docker_flag stays False).
+    # Determine execution mode.  By default we run *native*; if the user passes
+    # ``--docker`` we switch to the Docker path.
+    use_native = not docker_flag
 
     # Interactive Model Picker if model_name is omitted
     if not model_name:
@@ -332,7 +349,7 @@ def claude_start(
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
     ]
 
-    if native:
+    if use_native:
         # -------------------------------------------------------------------
         # Native execution: run the local ``claude`` binary directly.
         # -------------------------------------------------------------------
