@@ -270,7 +270,10 @@ def claude() -> None:
     "start",
     context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
 )
-@click.argument("instance")
+# ``instance`` is now optional.  If omitted we will generate a unique name based on
+# the model alias (e.g., ``jetstream-gemma4-1``) to keep backward compatibility for
+# scripts that still provide it explicitly.
+@click.argument("instance", required=False)
 @click.option(
     "--model",
     "-model",
@@ -297,32 +300,74 @@ def claude() -> None:
 @click.pass_context
 def claude_start(
     ctx: click.Context,
-    instance: str,
+    instance: str | None,
     model_name: str | None,
     workdir: Path,
     docker_flag: bool = False,
-) -> None:
-    # Clean up the instance name to avoid Docker naming errors (e.g. Unicode hyphens)
-    instance = _sanitize_instance_name(instance)
+ ) -> None:
+    # -----------------------------------------------------------------------
+    # Load configuration early – we need ``settings`` for model lookup and later
+    # for environment preparation.
+    # -----------------------------------------------------------------------
     settings, keys = ensure_config_files()
 
-    # Determine execution mode.  By default we run *native*; if the user passes
-    # ``--docker`` we switch to the Docker path.
-    use_native = not docker_flag
-
-    # Interactive Model Picker if model_name is omitted
+    # -----------------------------------------------------------------------
+    # Resolve the model alias (interactive if not provided).
+    # -----------------------------------------------------------------------
     if not model_name:
         aliases = [m.name for m in settings.models]
         if not aliases:
             raise click.ClickException(
                 "No models configured in settings.yaml. Run 'aim config init'."
             )
-
         model_name = questionary.select(
             "Select a model for this instance:", choices=aliases
         ).ask()
         if not model_name:
             raise click.ClickException("No model selected.")
+
+    # -----------------------------------------------------------------------
+    # Determine the instance name. If the user omitted it we generate a unique
+    # name based on the model alias (e.g., ``jetstream-gemma4-1``). The result is
+    # passed through ``_sanitize_instance_name`` to guarantee compliance with
+    # Docker naming rules.
+    # -----------------------------------------------------------------------
+    if not instance:
+        base_name = _sanitize_instance_name(model_name)
+        try:
+            proc = subprocess.run(
+                [
+                    "docker",
+                    "ps",
+                    "-a",
+                    "--filter",
+                    f"name=aimctl-claude-{base_name}",
+                    "--format",
+                    "{{.Names}}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            # Docker CLI not available – start numbering from 1.
+            existing_count = 0
+        else:
+            existing_names = [
+                line for line in proc.stdout.splitlines() if line.strip()
+            ]
+            existing_count = len(existing_names)
+        candidate = f"{base_name}-{existing_count + 1}"
+        instance = _sanitize_instance_name(candidate)
+    else:
+        # Clean up the user‑provided instance name.
+        instance = _sanitize_instance_name(instance)
+
+    # Determine execution mode.  By default we run *native*; if the user passes
+    # ``--docker`` we switch to the Docker path.
+    use_native = not docker_flag
+
+    # Model name is already resolved earlier; no further interactive prompt needed.
 
     resolved_workdir = str(workdir.expanduser().resolve())
 

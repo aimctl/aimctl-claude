@@ -120,6 +120,14 @@ aim claude start a --workdir ~/project-a
 aim claude start b --model remote-qwen --workdir ~/project-b
 ```
 
+**Example with the Jetstream Gemma4 model**
+
+```bash
+# Start a new Claude instance using the Jetstream Gemma4 model.
+# The container will be uniquely named using the model name followed by a unique number.
+aimctl claude start jetstream-instance --model jetstream-gemma4
+```
+
 ## CLI Reference
 
 ### `aim litellm` (Gateway Management)
@@ -133,7 +141,7 @@ aim claude start b --model remote-qwen --workdir ~/project-b
 ### `aim claude` (Instance Management)
 | Command | Description |
 | :--- | :--- |
-| `start <name> [--model <m>]` | Launches a new isolated Claude instance (interactive model picker if `--model` is omitted). |
+| `start [<name>] [--model <m>]` | Launches a new isolated Claude instance. If `<name>` is omitted a unique name is generated based on the selected model (e.g., `jetstream-gemma4-1`). The model picker is shown when `--model` is omitted. |
 | `run "<prompt>" [--model <m>]` | One-shot execution: sends a prompt to Claude and exits. |
 | `stop <name>` | Stops and removes the container for a specific instance. |
 | `delete <name>` | Permanently deletes the state directory for an instance. |
@@ -183,11 +191,15 @@ If you want to quickly replicate the "Mixed Local and Remote" setup (Local Ollam
 
 **Note on Security**: API keys are stored in `keys.yaml` rather than `settings.yaml`. This allows you to keep your secrets private while potentially sharing your configuration. The `chmod 600` command ensures that only your user account can read the key file.
 
-```bash
-# 1. Create config directory
-mkdir -p ~/.config/aimctl
+### 1. Create config directory
 
-# 2. Setup settings.yaml
+```bash
+mkdir -p ~/.config/aimctl
+```
+
+### 2. Setup settings.yaml
+
+```
 cat << 'EOF' > ~/.config/aimctl/settings.yaml
 models_path: ~/.cache/aimctl/ollama_models
 litellm_port: 4040
@@ -211,16 +223,25 @@ models:
     endpoint: jetstream-api
     model: jetstream-gemma4
 EOF
+```
 
-# 3. Setup keys.yaml (Replace YOUR_KEY_HERE with your actual API key)
+### 3. Setup keys.yaml (Replace YOUR_KEY_HERE with your actual API key)
+
+```
 cat << 'EOF' > ~/.config/aimctl/keys.yaml
 jetstream-key: "YOUR_KEY_HERE"
 EOF
 chmod 600 ~/.config/aimctl/keys.yaml
+```
 
-# 4. Start the gateway
+### 4. Start the gateway
+
+```bash
 aim litellm start
+```
 
-# 5. Launch Claude
+### 5. Launch Claude
+
+```bash
 aim claude start a --model jetstream-gemma4
 ```

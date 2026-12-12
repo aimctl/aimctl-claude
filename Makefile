@@ -1,4 +1,4 @@
-.PHONY: install check list install-precommit precommit uv-venv direnv setup install-py pipx-deploy pipx-reinstall clean
+.PHONY: install check list install-precommit precommit uv-venv direnv setup install-py pipx-deploy pipx-reinstall clean test
 
 install:
 	# Install the package in editable mode using uv. This works both in a uv
@@ -82,6 +82,15 @@ check:
 
 list:
 	aimctl litellm list
+
+# ---------------------------------------------------------------------------
+# Run the test suite using pytest. The target ensures a virtual environment
+# exists (via ``uv-venv``) before executing the tests. ``.venv/bin/pytest`` is
+# used to guarantee that the test run uses the project's isolated environment.
+# ---------------------------------------------------------------------------
+test: uv-venv
+	# Run pytest in quiet mode, exiting with the appropriate status code.
+	.venv/bin/pytest -q
 
 # ---------------------------------------------------------------------------
 # Clean up development artefacts and build output

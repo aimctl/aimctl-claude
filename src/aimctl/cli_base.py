@@ -18,6 +18,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import ssl
+# ``certifi`` provides a curated collection of root certificates that works across platforms.
+# It is optional – if it is not installed we simply fall back to the default SSL context.
+try:
+    import certifi  # type: ignore
+except ImportError:  # pragma: no cover
+    certifi = None
 from pathlib import Path
 from typing import Any
 
@@ -462,6 +469,12 @@ def verify_upstream_models(settings: Settings, keys: dict) -> None:
     CLI. Errors now surface the actual exception details to aid debugging.
     """
 
+    # Allow users to skip the verification step (useful in CI environments where
+    # networking or certificate validation may be problematic).
+    if os.getenv("AIMCTL_SKIP_UPSTREAM_VERIFY") == "1":
+        log_info("Skipping upstream model verification (AIMCTL_SKIP_UPSTREAM_VERIFY=1)")
+        return
+
     log_info("Verifying upstream model availability...")
     endpoints = settings.endpoints
 
@@ -501,7 +514,13 @@ def verify_upstream_models(settings: Settings, keys: dict) -> None:
             api_key = resolve_key(keys, ep.key_ref)
             headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             req = urllib.request.Request(probe_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            # Use a robust SSL context that includes the ``certifi`` bundle when
+            # available. This mitigates ``SSL: CERTIFICATE_VERIFY_FAILED`` errors
+            # on macOS where the system Python may lack the required root CA.
+            _ctx = ssl.create_default_context()
+            if certifi is not None:
+                _ctx = ssl.create_default_context(cafile=certifi.where())
+            with urllib.request.urlopen(req, timeout=5, context=_ctx) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
                 if ep.type == "ollama":
                     available = [m.get("name", "") for m in body.get("models", [])]
