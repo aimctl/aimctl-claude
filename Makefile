@@ -70,11 +70,12 @@ pipx-deploy:
 	$(eval PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo python$(PYTHON_VERSION)))
 	pipx install --python "$(PYTHON_INTERPRETER)" .
 
-# Reinstall (force) the CLI using pipx
+# Reinstall the CLI using pipx (uses the specified interpreter)
 pipx-reinstall:
 	@echo "Reinstalling $(PACKAGE_NAME:-aimctl-claude) via pipx using Python $(PYTHON_VERSION)..."
-	$(eval PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo python$(PYTHON_VERSION)))
-	pipx install --force --python "$(PYTHON_INTERPRETER)" .
+	$(eval PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo /usr/local/bin/python$(PYTHON_VERSION)))
+	# Use `pipx reinstall` which respects the --python flag (unlike `pipx install --force`).
+	pipx reinstall $(PACKAGE_NAME:-aimctl-claude) --python "$(PYTHON_INTERPRETER)"
 
 check:
 	aimctl litellm check
