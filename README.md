@@ -3,6 +3,9 @@
 **aimctl-claude** is an orchestrator for running multiple, isolated **Claude Code** (`llm-cli`) instances against self-hosted **Ollama** and **vLLM** backends.
 
 It uses a single-gateway architecture with **LiteLLM** to route multiple Claude sessions to different local or remote models without requiring a commercial Anthropic account.
+
+![Figure: aimctl concept](images/aimctl-claude-chatgpt.png)
+
 ## Prerequisites
 
 - Docker >= 20.10 & Docker Compose (v2)
