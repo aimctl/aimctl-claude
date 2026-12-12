@@ -157,15 +157,17 @@ aimctl claude start jetstream-instance --model jetstream-gemma4
 | `set-litellm-port <port>` | Changes the gateway port (default: 4040). Requires restart. |
 
 ### General Commands
-- `aim --verbose <cmd>`: Enables detailed structured logging to console and `~/.config/aimctl/logs/aimctl.log`.
-- `aim ollama <model>`: Sets the default model for the `aim run` shortcut.
-- `aim run`: Quick-start for a basic Docker Compose setup.
+ - `aimctl --verbose <cmd>`: Enables detailed structured logging to console and `~/.config/aimctl/logs/aimctl.log`.
+ - `aimctl ollama <model>`: Sets the default model for the `aimctl run` shortcut.
+ - `aimctl run`: Quick-start for a basic Docker Compose setup.
 
 ## Architecture
 
+The following ASCII diagram shows the high‑level components and the runtime data flow when the **aimctl** CLI orchestrates Claude instances via the LiteLLM gateway.
+
 ```
 +-------------------+      +--------------------+
-|   aim CLI (Host)  |      |  LiteLLM Gateway   |
+| aimctl CLI (Host) |      |  LiteLLM Gateway   |
 |  - Tunnel Mgr     | --->  |  (Docker:4040)     |  |
 |  - Config Val     |      |  - Routes requests |  |
 +-------------------+      +--------------------+  |
@@ -177,6 +179,116 @@ aimctl claude start jetstream-instance --model jetstream-gemma4
    | (vLLM/Ol) |              | (Ollama)  |  | (Container) |
    +------------+              +-----------+  +------------+
 ```
+
+ > **Clarification:** The box labelled **“Docker Ol”** actually represents the **Claude (`llm‑cli`) container** that runs the Claude binary. The CLI itself is only an orchestrator; after the containers are started all traffic flows through the LiteLLM gateway.
+
+#### Mermaid diagram
+
+```mermaid
+graph LR
+    subgraph Host["Host Machine"]
+        CLI["aimctl CLI"]
+        Claude["Claude TUI"]
+        ConfigDir["Host State & Config Dir"]
+        Tunnel["SSH Tunnel (Local Port Forward)"]
+        Settings@{ shape: doc, label: "settings.json" }
+    end
+
+    subgraph DockerNetwork["Docker Network: aimctl_default"]
+        Lite["LiteLLM Gateway (:4040)"]
+        Ollama["Ollama Container"]
+    end
+
+    subgraph Remote["Remote GPU Host"]
+        RemoteGPU["Remote GPU (vLLM / Ollama)"]
+    end
+
+    %% Control & tunnel setup
+    CLI -->|"starts containers"| Lite
+    CLI -->|"opens tunnel"| Tunnel
+    Tunnel -->|"SSH forwarded port"| RemoteGPU
+
+    %% Config & mounts
+    CLI -->|"writes"| Settings
+    Settings -.->|"mounted / applied"| Claude
+    ConfigDir -.->|"bind mount"| Claude
+
+    %% Runtime traffic
+    Claude -->|"HTTP"| Lite
+    Lite -->|"HTTP"| Ollama
+    Lite -->|"HTTP via host / tunnel"| Tunnel
+```
+
+```mermaid
+graph LR
+    subgraph Host["Host"]
+        CLI["aimctl CLI"]
+        Claude["Claude TUI"]
+        Config["State, Config & settings.json"]
+        Tunnel["SSH Tunnel"]
+    end
+
+    subgraph Docker["aimctl_default Network"]
+        Lite["LiteLLM (:4040)"]
+        Ollama["Ollama"]
+    end
+
+    GPU["Remote GPU (vLLM / Ollama)"]
+
+    %% Ordered Startup
+    CLI -->|"1. opens"| Tunnel
+    Tunnel -->|"1a. forwards"| GPU
+    CLI -->|"2. writes"| Config
+    CLI -->|"3. starts"| Lite
+    Lite -.->|"4. ready before launch"| Claude
+    Config -.->|"mounts / reads"| Claude
+
+    %% Runtime Traffic
+    Claude -->|"5. HTTP"| Lite
+    Lite -->|"HTTP"| Ollama
+    Lite -->|"HTTP via tunnel"| Tunnel
+```
+
+```mermaid
+sequenceDiagram
+    box rgb(240, 244, 248) Host Machine
+        participant CLI as aimctl CLI
+        participant Config as State & settings.json
+        participant Tunnel as SSH Tunnel
+        participant Claude as Claude TUI
+    end
+
+    box rgb(232, 245, 233) Docker (aimctl_default)
+        participant Lite as LiteLLM (:4040)
+        participant Ollama as Ollama
+    end
+
+    participant GPU as Remote GPU (vLLM / Ollama)
+
+    rect rgb(250, 250, 250)
+        Note over CLI,GPU: 1. Startup & Readiness Gate
+        CLI->>Tunnel: Open port forward
+        Tunnel->>GPU: Forward port
+        CLI->>Config: Write state & settings.json
+        CLI->>Lite: Start container
+        Lite-->>CLI: Healthy / listening on :4040
+        CLI->>Claude: Launch TUI (after LiteLLM is ready)
+    end
+
+    rect rgb(245, 248, 255)
+        Note over CLI,GPU: 2. Runtime Requests
+        Claude->>Config: Read settings.json
+        Claude->>Lite: HTTP request
+        alt Local model
+            Lite->>Ollama: HTTP
+        else Remote model
+            Lite->>Tunnel: HTTP via host port
+            Tunnel->>GPU: Forwarded HTTP
+        end
+    end
+  ```
+
+ ![Accessing multiple LLMs](images/aimctl-flow-chatgpt.png)
 
 ## Development
 

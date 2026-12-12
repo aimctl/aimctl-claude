@@ -70,14 +70,24 @@ logger = logging.getLogger("aimctl")
 def setup_logging(verbose: bool) -> None:
     """Configure structured logging to a file and to stdout.
 
+    The logging format now includes the source ``filename`` and ``lineno`` where
+    the logging call originated. This aids debugging by pinpointing the exact
+    location (file and line number) of each log statement, especially when the
+    ``aimctl litellm start`` command hangs and we need to trace the execution
+    flow.
+
     Args:
         verbose: If ``True`` set log level to ``DEBUG``; otherwise ``INFO``.
     """
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     level = logging.DEBUG if verbose else logging.INFO
+    # %(filename)s and %(lineno)d add the file name and line number of the log
+    # call. ``%(asctime)s`` provides a timestamp, ``%(levelname)s`` the log level,
+    # and ``%(name)s`` the logger name (``aimctl``). This format is used both for
+    # the file handler and the console handler.
     logging.basicConfig(
         level=level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        format="%(asctime)s [%(levelname)s] %(name)s %(filename)s:%(lineno)d: %(message)s",
         handlers=[logging.FileHandler(LOG_FILE), logging.StreamHandler(sys.stdout)],
     )
     # Silence noisy third‑party libraries.
@@ -376,16 +386,106 @@ def build_litellm_config(settings: Settings, keys: dict[str, Any]) -> Path:
     return GENERATED_LITELLM_PATH
 
 
-def compose_base_args(settings: Settings, include_docker_ollama: bool = False) -> tuple[list[str], dict[str, str]]:
+def compose_base_args(
+    settings: Settings,
+    include_docker_ollama: bool = False,
+    compose_file: Path | str | None = None,
+) -> tuple[list[str], dict[str, str]]:
+    """Return the base ``docker compose`` command line and environment.
+
+    Parameters
+    ----------
+    settings: Settings
+        The parsed ``settings.yaml`` configuration.
+    include_docker_ollama: bool
+        Whether to include the ``docker-ollama`` profile (required when any model
+        endpoint uses a Docker‑based Ollama instance).
+    compose_file: Path | str | None, optional
+        Path to a ``docker-compose.yml`` file. If omitted the function attempts to
+        locate the file in the repository root (two levels up from this module).
+        When the CLI is installed via ``pipx`` the repository root does not exist,
+        so the function falls back to the current working directory. If the file
+        cannot be found a warning is logged and ``docker compose`` will rely on its
+        default search behaviour (which may still fail, but the user receives a
+        clearer error message).
+    """
     models_path = str(Path(settings.models_path).expanduser().resolve())
     Path(models_path).mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["OLLAMA_MODELS_PATH"] = models_path
+    # Path to the generated LiteLLM configuration file that Docker Compose will
+    # mount into the container. This must be present for the ``litellm`` service
+    # to start.
     env["LITELLM_CONFIG_PATH"] = str(GENERATED_LITELLM_PATH)
+    # Inform the LiteLLM container which host port it should listen on.
     env["LITELLM_HOST_PORT"] = str(settings.litellm_port)
-    env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
-    env["CLAUDE_CODE_TRUSTED_WORKSPACE"] = "1"
     args = ["docker", "compose"]
+
+    # Resolve the compose file location. ``_repo_root`` points to the source
+    # repository when running from a checkout, but it may not exist for a pipx
+    # installation. Users can also supply a path via the ``--compose-file`` CLI
+    # option or the ``AIMCTL_COMPOSE_FILE`` environment variable.
+    if compose_file is None:
+        # Environment variable override takes precedence.
+        compose_file = os.getenv("AIMCTL_COMPOSE_FILE")
+
+    compose_path: Path | None = None
+
+    if compose_file is not None:
+        # Explicit path – use it verbatim.
+        compose_path = Path(compose_file)
+    else:
+        # New strategy – prefer the compose file that ships with Aimctl.  The order
+        # is now:
+        #   1️⃣ Repository root (``_repo_root() / "docker-compose.yml"``) – the
+        #       canonical file for a source checkout.
+        #   2️⃣ Packaged location (``Path(__file__).resolve().parent / "docker-compose.yml"``) – for
+        #       pipx or other installed distributions.
+        #   3️⃣ Upward search (≤5 levels) – retains compatibility for developers who
+        #       keep a copy of the file in a sub‑directory of the repo.
+        #   4️⃣ Current directory as a final fallback (rare).
+
+        # 1️⃣ Check repository root (two levels up from this file).
+        candidate = _repo_root() / "docker-compose.yml"
+        if candidate.is_file():
+            compose_path = candidate
+
+        # 2️⃣ If not found, check the packaged location (used by pipx installs).
+        if compose_path is None:
+            candidate = Path(__file__).resolve().parent / "docker-compose.yml"
+            if candidate.is_file():
+                compose_path = candidate
+
+        # 3️⃣ If still not found, search upward from the CWD (up to 5 levels).
+        if compose_path is None:
+            cwd = Path.cwd()
+            for _ in range(5):
+                candidate = cwd / "docker-compose.yml"
+                if candidate.is_file():
+                    compose_path = candidate
+                    break
+                if cwd.parent == cwd:
+                    break
+                cwd = cwd.parent
+
+        # 4️⃣ Final fallback – current directory.
+        if compose_path is None:
+            candidate = Path.cwd() / "docker-compose.yml"
+            if candidate.is_file():
+                compose_path = candidate
+
+    # If we still haven't located a compose file, warn the user. Docker Compose
+    # will then rely on its own default discovery mechanism, which typically ends
+    # with the ``no configuration file provided`` error you saw.
+    if compose_path is None:
+        log_warn(
+            "docker-compose.yml not found in repository root, current directory, or AIMCTL_COMPOSE_FILE; Docker Compose will use its default file discovery which may fail."
+        )
+    else:
+        # Only add ``-f`` if the file actually exists. This avoids Docker Compose
+        # errors like "no configuration file provided: not found".
+        args.extend(["-f", str(compose_path)])
+
     if include_docker_ollama:
         args.extend(["--profile", "docker-ollama"])
     return args, env

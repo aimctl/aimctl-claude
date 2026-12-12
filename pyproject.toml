@@ -19,8 +19,17 @@ dependencies = [
 aimctl = "aimctl.cli:main"
 aim = "aimctl.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+ [tool.setuptools.packages.find]
+ where = ["src"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+aimctl = ["docker-compose.yml",
+          "templates/Dockerfile.litellm",
+          "templates/Dockerfile.llm-cli",
+          "templates/Dockerfile.opencode"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

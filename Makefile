@@ -1,4 +1,4 @@
-.PHONY: install check list install-precommit precommit uv-venv direnv setup install-py pipx-deploy pipx-reinstall clean test
+.PHONY: install check list install-precommit precommit uv-venv direnv setup install-py pipx-deploy pipx-reinstall deploy clean test
 
 install:
 	# Install the package in editable mode using uv. This works both in a uv
@@ -76,6 +76,20 @@ pipx-reinstall:
 	-pipx uninstall aimctl-claude --quiet || true
 	# Reinstall the CLI using pipx with the resolved interpreter. The --force flag ensures a fresh install.
 	pipx install --force --python "$(PYTHON_INTERPRETER)" .
+
+# ---------------------------------------------------------------------------
+# Deploy the CLI globally via pipx. If already installed, reinstall it.
+# ---------------------------------------------------------------------------
+deploy:
+	@# Detect an existing installation by checking for the pipx virtual environment
+	@# directory. This avoids relying on `pipx list`, which can exit with a non‑zero
+	@# status when metadata is missing.
+	@if [ -d "$(HOME)/.local/pipx/venvs/aimctl-claude" ]; then \
+		$(MAKE) pipx-reinstall; \
+	else \
+		$(MAKE) pipx-deploy; \
+	fi
+
 
 check:
 	aimctl litellm check

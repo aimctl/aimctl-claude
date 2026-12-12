@@ -8,6 +8,7 @@ import click
 import json
 import os
 import subprocess
+from pathlib import Path
 import urllib.request
 import urllib.error
 
@@ -32,7 +33,33 @@ from .cli_base import (
     verify_upstream_models,
     resolve_endpoint_base_url,
     resolve_key,
+    SETTINGS_PATH,
+    KEYS_PATH,
+    GENERATED_LITELLM_PATH,
+    _repo_root,
 )
+
+# ---------------------------------------------------------------------------
+# Helper: print which configuration files exist and which are missing.
+# ---------------------------------------------------------------------------
+def _print_config_status() -> None:
+    """Emit a short report of the key Aimctl configuration files.
+
+    This is useful when running ``aim litellm start`` – the LiteLLM gateway
+    requires ``settings.yaml``, ``keys.yaml``, an optional ``env`` file that
+    holds the LiteLLM master key, and the generated ``litellm.generated.yaml``.
+    The function prints a table showing each file and whether it is present.
+    """
+    files = {
+        "settings.yaml": SETTINGS_PATH,
+        "keys.yaml": KEYS_PATH,
+        "env (master key)": CONFIG_DIR / "env",
+        "litellm.generated.yaml": GENERATED_LITELLM_PATH,
+    }
+    click.echo("\nConfiguration files status:")
+    for name, path in files.items():
+        status = click.style("found", fg="green") if path.exists() else click.style("missing", fg="red")
+        click.echo(f"  {name}: {path} -> {status}")
 
 
 @click.group()
@@ -159,8 +186,19 @@ def litellm_init() -> None:
 
 
 @litellm.command("start")
-def litellm_start() -> None:
-    """Open SSH tunnels, render ``litellm.generated.yaml``, and start the LiteLLM service."""
+@click.option(
+    "--compose-file",
+    type=click.Path(exists=True, dir_okay=False, readable=True),
+    help="Path to a custom docker‑compose.yml file. If omitted the CLI will locate the bundled file automatically.",
+)
+def litellm_start(compose_file: str | None = None) -> None:
+    """Open SSH tunnels, render ``litellm.generated.yaml``, and start the LiteLLM service.
+
+    The command automatically discovers the project's ``docker-compose.yml``. If you
+    run the CLI from a directory that does not contain the file, either provide the
+    location via ``--compose-file`` or set the ``AIMCTL_COMPOSE_FILE`` environment
+    variable.
+    """
     settings, keys = ensure_config_files()
     endpoints = settings.endpoints
 
@@ -168,9 +206,16 @@ def litellm_start() -> None:
 
     open_ssh_tunnels(endpoints)
     build_litellm_config(settings, keys)
+    # Show the status of configuration files (present / missing) to aid debugging.
+    _print_config_status()
 
     use_docker_ollama = needs_docker_ollama(settings)
-    args, env = compose_base_args(settings, include_docker_ollama=use_docker_ollama)
+    # Pass the optional compose file path (or let compose_base_args discover it).
+    args, env = compose_base_args(
+        settings,
+        include_docker_ollama=use_docker_ollama,
+        compose_file=compose_file,
+    )
     # Bring up the required services. If an Ollama container is required we start it
     # alongside LiteLLM so that the model‑pull step can interact with a running
     # service. Otherwise we only start the LiteLLM service.
@@ -178,42 +223,35 @@ def litellm_start() -> None:
     if use_docker_ollama:
         # ``ollama`` is defined in the ``docker-ollama`` profile.
         services.insert(0, "ollama")
+    # Add the ``up`` subcommand with the selected services.
     args.extend(["up", "-d", "--build"] + services)
-
-    # Docker Compose (the plugin invoked by the Docker client) does not inherit
-    # arbitrary environment variables from the parent process on macOS. To make the
-    # required variables visible to Compose we write a temporary ``.env``
-    # file next to the project's ``docker-compose.yml`` and ask Compose to read it
-    # via ``--env-file``. This mirrors the behaviour of a user‑provided ``.env``
-    # file but is managed automatically by the CLI.
-    from pathlib import Path as _Path
-    _project_root = _Path(__file__).resolve().parents[2]
-    # Use a standard ``.env`` file recognized by Docker Compose. This file is
-    # temporary and will be removed after the command completes.
-    _env_file = _project_root / ".env"
-    _env_file.write_text(
-        f"OLLAMA_MODELS_PATH={env['OLLAMA_MODELS_PATH']}\n"
-        f"LITELLM_CONFIG_PATH={env['LITELLM_CONFIG_PATH']}\n",
-        encoding="utf-8",
-    )
-    # Insert ``--env-file <path>`` right after the ``docker compose`` words.
-    args = args[:2] + ["--env-file", str(_env_file)] + args[2:]
-
-    # Run the compose command. We keep ``env`` for completeness but the crucial
-    # variables are now supplied via the env‑file.
-    proc = subprocess.run(args, env=env, check=False)
-
-    # Clean up the temporary env file – it contains only the paths needed for the
-    # current command and does not contain secrets.
-    # NOTE: During debugging we may want to inspect the file, so we only delete it
-    # if it still exists after the compose command has completed.
+    # Run the compose command from the repository root, passing the prepared ``env``
+    # mapping directly. Docker Compose substitutes variables from the process
+    # environment, so an external ``.env`` file is unnecessary.
+    # Determine the appropriate working directory for `docker compose`.
+    # If an explicit `-f <compose-file>` flag was added by `compose_base_args`,
+    # run the command from the directory that contains that compose file so that
+    # relative paths inside the compose file (build contexts, volumes, etc.) are
+    # resolved correctly even when the user invokes `aimctl` from an unrelated
+    # directory.
     try:
-        _env_file.unlink(missing_ok=True)
-    except Exception:
-        # If deletion fails (e.g., due to permissions), we ignore it to avoid masking
-        # the original error.
-        pass
+        f_index = args.index("-f")
+        compose_path = Path(args[f_index + 1])
+        compose_cwd = str(compose_path.parent)
+    except ValueError:
+        # No explicit compose file was supplied – use the repository root as before.
+        compose_cwd = str(_repo_root())
+
+    # Log the exact docker compose command and its working directory for debugging.
+    log_info(f"Running docker compose command: {' '.join(args)} (cwd={compose_cwd})")
+    proc = subprocess.run(args, env=env, cwd=compose_cwd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
+        # Include stdout/stderr in the log to aid investigation.
+        log_error(
+            f"Docker compose failed with exit code {proc.returncode}.\n"
+            f"stdout: {proc.stdout}\n"
+            f"stderr: {proc.stderr}"
+        )
         raise click.ClickException("Failed to start LiteLLM via docker compose.")
 
     wait_for_litellm(url=f"http://127.0.0.1:{host_port}/health/liveliness")
@@ -285,7 +323,10 @@ def litellm_stop() -> None:
         encoding="utf-8",
     )
     args = args[:2] + ["--env-file", str(_env_file)] + args[2:]
-    subprocess.run(args, env=env, check=False)
+    # Execute the docker‑compose ``down`` command from the repository root so the
+    # compose file is correctly discovered regardless of the current working
+    # directory.
+    subprocess.run(args, env=env, cwd=str(_repo_root()), check=False)
     # Clean up the temporary file.
     try:
         _env_file.unlink()

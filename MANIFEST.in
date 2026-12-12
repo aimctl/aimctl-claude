@@ -1,0 +1,2 @@
+recursive-include src/aimctl *.yml
+recursive-include src/aimctl/templates *Dockerfile*

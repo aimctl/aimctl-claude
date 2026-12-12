@@ -1,0 +1,86 @@
+name: aimctl
+services:
+  # Ollama service (optional). It is enabled via the "docker-ollama" profile.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["docker-ollama"]
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+    # The model store location is injected by ``aimctl`` via the
+    # ``OLLAMA_MODELS_PATH`` environment variable.
+    volumes:
+      - ${OLLAMA_MODELS_PATH}:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # LiteLLM gateway. The service is built from the package's template directory.
+  litellm:
+    build:
+      # ``./templates`` resolves relative to this compose file (``src/aimctl``).
+      context: ./templates
+      dockerfile: Dockerfile.litellm
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    ports:
+      # Bind the LiteLLM HTTP endpoint to a configurable host port (default 4040).
+      - "127.0.0.1:${LITELLM_HOST_PORT:-4040}:4000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - LITELLM_DANGEROUSLY_PERMIT_WEAK_OR_UNSET_MASTER_KEY=true
+    command: ["--config", "/config/litellm.generated.yaml", "--port", "4000"]
+    volumes:
+      - ${LITELLM_CONFIG_PATH}:/config/litellm.generated.yaml:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  # CLI wrapper around LiteLLM for Ollama compatible models.
+  llm-cli:
+    build:
+      context: ./templates
+      dockerfile: Dockerfile.llm-cli
+    environment:
+      - ANTHROPIC_BASE_URL=http://litellm:4000
+      - ANTHROPIC_MODEL=${LLM_MODEL:-default}
+      - CLAUDE_CODE_SUBAGENT_MODEL=${LLM_MODEL:-default}
+      - ANTHROPIC_DEFAULT_HAIKU_MODEL=${LLM_MODEL:-default}
+      - ANTHROPIC_DEFAULT_SONNET_MODEL=${LLM_MODEL:-default}
+      - ANTHROPIC_DEFAULT_OPUS_MODEL=${LLM_MODEL:-default}
+      - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+    volumes:
+      - ${INSTANCE_WORKDIR:-.}:/workspace
+      - ${INSTANCE_CLAUDE_DIR:-/tmp/aimctl-claude}:/root/.claude
+    working_dir: /workspace
+    depends_on:
+      litellm:
+        condition: service_healthy
+    entrypoint: ["claude"]
+
+  # CLI wrapper for OpenAI‑compatible models.
+  opencode-cli:
+    build:
+      context: ./templates
+      dockerfile: Dockerfile.opencode
+    environment:
+      - OPENAI_BASE_URL=http://litellm:4000
+      - OPENAI_API_BASE=http://litellm:4000
+    volumes:
+      - ${INSTANCE_WORKDIR:-.}:/workspace
+      - ${INSTANCE_OPENCODE_DIR:-/tmp/aimctl-opencode}:/root/.opencode
+    working_dir: /workspace
+    depends_on:
+      litellm:
+        condition: service_healthy
+
+volumes:
+  litellm-config:

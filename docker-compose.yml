@@ -1,5 +1,6 @@
 name: aimctl
 services:
+  # Ollama service (optional). It is enabled via the "docker-ollama" profile.
   ollama:
     image: ollama/ollama:latest
     profiles: ["docker-ollama"]
@@ -7,6 +8,8 @@ services:
       resources:
         limits:
           memory: 8G
+    # The model store location is injected by ``aimctl`` via the
+    # ``OLLAMA_MODELS_PATH`` environment variable.
     volumes:
       - ${OLLAMA_MODELS_PATH}:/root/.ollama
     healthcheck:
@@ -15,9 +18,17 @@ services:
       timeout: 5s
       retries: 5
 
+  # LiteLLM gateway. The service is built from the repository‑root Dockerfile.
+  # ``aimctl`` launches ``docker compose`` with its working directory set to the
+  # repository root, but the compose file lives under ``src/aimctl``. Therefore
+  # the build context must be specified relative to the compose file location –
+  # ``../..`` resolves to the repository root where ``Dockerfile.litellm`` lives.
   litellm:
     build:
-      context: .
+      # Dockerfile is now stored in ``src/aimctl/templates``. Using this relative
+      # path works both from the repository root and from a pipx-installed package
+      # where the folder is included as package data.
+      context: src/aimctl/templates
       dockerfile: Dockerfile.litellm
     deploy:
       resources:
@@ -25,8 +36,8 @@ services:
           memory: 2G
     ports:
       # Bind the Litellm HTTP endpoint to a configurable host port (default 4040).
-      # Override by setting the environment variable LITELLM_HOST_PORT before running
-      # `aimctl litellm start` (e.g., `LITELLM_HOST_PORT=5000 aimctl litellm start`).
+      # Override by setting the ``LITELLM_HOST_PORT`` environment variable before
+      # running ``aimctl litellm start`` (e.g., ``LITELLM_HOST_PORT=5000 aimctl litellm start``).
       - "127.0.0.1:${LITELLM_HOST_PORT:-4040}:4000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -41,9 +52,12 @@ services:
       timeout: 5s
       retries: 15
 
+  # CLI wrapper around LiteLLM for Ollama compatible models.
   llm-cli:
     build:
-      context: .
+      # The CLI Dockerfiles have been moved to ``src/aimctl/templates``.
+      # Using the same relative path works for both source and pipx installs.
+      context: src/aimctl/templates
       dockerfile: Dockerfile.llm-cli
     environment:
       - ANTHROPIC_BASE_URL=http://litellm:4000
@@ -62,9 +76,11 @@ services:
         condition: service_healthy
     entrypoint: ["claude"]
 
+  # CLI wrapper for OpenAI-compatible models.
   opencode-cli:
     build:
-      context: .
+      # Updated to point to the templates directory where Dockerfile.opencode now lives.
+      context: src/aimctl/templates
       dockerfile: Dockerfile.opencode
     environment:
       - OPENAI_BASE_URL=http://litellm:4000
