@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "aimctl-claude"
 version = "1.6.0"
 description = "Single-gateway LiteLLM and parallel Claude CLI orchestrator for Ollama and vLLM"
- requires-python = ">=3.15.2"
+ requires-python = ">=3.15.3"
 dependencies = [
     "click>=8.1",
     "PyYAML>=6.0",

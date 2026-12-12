@@ -32,9 +32,10 @@ precommit: uv-venv
 # ---------------------------------------------------------------------------
 
 # Define target Python version for development and deployment
-PYTHON_VERSION := 3.15.2
-# Resolve interpreter path using uv if available, otherwise fallback to system python
-PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo python$(PYTHON_VERSION))
+PYTHON_VERSION := 3.15.3
+# Resolve interpreter path using uv if available, otherwise fallback to a known system interpreter.
+# The system installation `/usr/local/bin/python3.15` provides Python 3.15.3 on this host.
+PYTHON_INTERPRETER := $(shell uv python find $(PYTHON_VERSION) 2>/dev/null || echo /usr/local/bin/python$(PYTHON_VERSION))
 
 # Create a uv-managed virtual environment using Python $(PYTHON_VERSION) in the current
 # directory. The environment will be placed in a standard `.venv` directory so
