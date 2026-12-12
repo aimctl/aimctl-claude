@@ -36,14 +36,23 @@ SETTINGS_PATH = _BASE_SETTINGS_PATH
 
 @click.group()
 @click.version_option(version=__version__, prog_name="aimctl")
-def main():
+def cli_group():
     """Root command group for aimctl."""
     pass
 
-main.add_command(litellm)
-main.add_command(opencode)
+def main():
+    """Entry point for aimctl."""
+    if len(sys.argv) > 1:
+        if sys.argv[1] == 'start':
+            sys.argv[1:] = ['litellm', 'start']
+        elif sys.argv[1] == 'stop':
+            sys.argv[1:] = ['litellm', 'stop']
+    return cli_group()
 
-@main.command("run")
+cli_group.add_command(litellm)
+cli_group.add_command(opencode)
+
+@cli_group.command("run")
 def run_compose():
     """Run the Docker-Compose stack (Ollama + aim)."""
     _write_env()
@@ -55,17 +64,17 @@ def run_compose():
     except subprocess.CalledProcessError as exc:
         sys.exit(exc.returncode)
 
-@main.command("start")
+@cli_group.command("start")
 def start_alias():
     """Alias for `aimctl litellm start`."""
     litellm_start()
 
-@main.command("stop")
+@cli_group.command("stop")
 def stop_alias():
     """Alias for `aimctl litellm stop`."""
     litellm_stop()
 
-@main.group()
+@cli_group.group()
 def config():
     """Configuration commands."""
     pass
@@ -127,7 +136,7 @@ def config_set_litellm_port(port):
     _write_env()
     log_info("Please restart the service for changes to take effect: 'aim litellm stop' then 'aim litellm start'.")
 
-@main.group(invoke_without_command=True)
+@cli_group.group(invoke_without_command=True)
 @click.pass_context
 def claude(ctx):
     if ctx.invoked_subcommand is None:
@@ -268,10 +277,4 @@ def ensure_config_files():
     return _cli_base.ensure_config_files()
 
 if __name__ == "__main__":
-    import sys
-    if len(sys.argv) > 1:
-        if sys.argv[1] == 'start':
-            sys.argv[1:] = ['litellm', 'start']
-        elif sys.argv[1] == 'stop':
-            sys.argv[1:] = ['litellm', 'stop']
     sys.exit(main())
